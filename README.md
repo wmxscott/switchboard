@@ -172,7 +172,7 @@ bind b run-shell "switchboard sidebar --toggle #{pane_id}"
 set -g @resurrect-processes '"~switchboard sidebar->switchboard sidebar"'
 ```
 
-- **What it matches.** tmux-resurrect saves the command that each pane's shell is running. `prefix b` runs the sidebar under `sh`, so it saves as `<python> -m switchboard sidebar`, and a restored one as `<python> <path>/switchboard sidebar`. `~` matches `switchboard sidebar` anywhere in that command.
+- **What it matches.** tmux-resurrect saves the command that each pane's shell is running. `prefix b` runs the sidebar under `sh` through the installed `switchboard` script, so it saves as `<python> <path>/switchboard sidebar`, as does a restored one. Run as a module, it saves as `<python> -m switchboard sidebar`. `~` matches `switchboard sidebar` anywhere in that command.
 - **What it runs.** `->` types plain `switchboard sidebar` into the restored pane's shell, so `switchboard` must be on that shell's `PATH`.
 - **The layout** comes back too, so the pane keeps its width and its place.
 - **Other programs** go in the same quoted list, such as `'"~switchboard sidebar->switchboard sidebar" vim'`.
