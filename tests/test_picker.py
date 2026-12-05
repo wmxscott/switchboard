@@ -511,3 +511,22 @@ def test_tab_binding_runs_through_the_hidden_commands(cache):
         ("", "", "1", f"{SHUT} W tools/widget  1 needs you · 1 working"),
         RENDERED[10],
     ]
+
+
+def test_command_is_the_installed_script(monkeypatch, tmp_path):
+    script = tmp_path / "prefix" / "bin" / "switchboard"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o755)
+    monkeypatch.chdir(tmp_path / "prefix")
+    monkeypatch.setattr(sys, "argv", ["bin/switchboard", "sidebar"])
+    assert picker.command() == [str(script)]
+
+
+@pytest.mark.parametrize("name", ["switchboard", "__main__.py", "pytest"])
+def test_command_is_the_module_otherwise(monkeypatch, tmp_path, name):
+    script = tmp_path / name
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o644)
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    assert picker.command() == [sys.executable, "-m", "switchboard"]

@@ -327,7 +327,11 @@ def sgr(style: str, text: str) -> str:
 
 
 def command() -> list[str]:
-    """switchboard itself, for fzf's bindings to call back into."""
+    """switchboard itself, for tmux and fzf's bindings to call later: the script that's running,
+    whose path an upgrade keeps, else this Python's module."""
+    script = os.path.abspath(sys.argv[0])
+    if os.path.basename(script) == "switchboard" and os.access(script, os.X_OK):
+        return [script]
     return [sys.executable, "-m", "switchboard"]
 
 
