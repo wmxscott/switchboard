@@ -6,7 +6,7 @@ A keyboard-only tmux session switcher for people who run coding agents in tmux: 
 
 There are five pieces:
 
-- **The picker.** One key opens it in a popup. It lists every session as repo → worktree → agents, with each agent's state, and previews the highlighted session. `j`/`k` and Enter switch, and `q` closes. No mouse.
+- **The picker.** One key opens it in a popup. It lists every session as repo → worktree → agents, with each agent's state, and previews the highlighted session. `]` switches to [the agent view](#the-agent-view): every agent, the ones that need you first. `j`/`k` and Enter switch, and `q` closes. No mouse.
 - **The sidebar.** Another key opens the picker's list, compact, in a narrow pane on the left of the window. It stays open and redraws itself as states change. Under the list, a card for each agent elsewhere that needs you or is done says why, and Enter on it lands on that agent's pane.
 - **The status-bar segment.** It names the other sessions whose agents need you or are done. It hides in a window with a sidebar, whose cards stand in for it.
 - **The alert.** A tmux message on every client whose window has no sidebar, and a short sound, when an agent in a session no one is looking at needs you or finishes.
@@ -17,7 +17,7 @@ State lives in tmux pane options on each agent's pane. There's no daemon, no pol
 ## The picker
 
 ```
-j/k move · / search · tab fold · ↵ switch · q/esc close
+[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close
 
 ▸ gadget  1 done
 ▾ widget  1 needs you · 1 working
@@ -50,12 +50,33 @@ The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mo
 | Key | Does |
 |---|---|
 | `j` / `k` | Move |
-| `/` | Search. After that, `j`, `k` and `q` type letters, and the arrow keys move |
-| Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group |
+| `[` / `]` | Switch between the tree and [the agent view](#the-agent-view) |
+| `/` | Search. After that, `j`, `k`, `q`, `[` and `]` type letters, and the arrow keys move |
+| Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group. In the agent view, nothing |
 | Enter | Switch to the highlighted session, onto the pane of [one of its agents](#where-enter-lands). On an agent row, onto that agent's pane. On a repo header, nothing |
 | `q` / Esc | Close. While searching, Esc clears the search and goes back to `j` and `k` |
 
 The header shows the keys that work at the moment, and changes when you search.
+
+### The agent view
+
+```
+[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close
+
+  ● widget/fix-login · claude    asks: keep the old API?
+  ● gadget/main · codex          done: refactor the parser
+◉ ● widget/main · claude         working: fix flaky test
+  ○ widget/fix-login · teammate  idle
+```
+
+`[` or `]` switches the list to every agent, one line each, ranked by how much it needs you. Pressed again, it switches back to the tree.
+
+- **The order:** needs you, then done, then working, then idle. Within each, the one that's waited longest comes first: a needs-you agent by its latest prompt, a done one by when its turn ended, and the rest by their last change of state. On a tie, a lead comes before a teammate, then by session, window and pane.
+- **Each line** has the agent's state dot, its session and label, and why: the [card's](#cards) second line for needs you and done, `working: <task>` while it works, else `idle`. The green `◉` marks the agents in the session you're in.
+- **The cursor** starts on the top row, so Enter lands on the agent that's waited longest for you.
+- **The preview** shows the agent's pane, as on an agent row.
+- **With no agents,** it shows `no agents`, and Enter does nothing.
+- **One view everywhere.** The picker and every [sidebar](#the-sidebar) share it: switching in one switches the open sidebars too, and the next picker or sidebar opens in it. It's kept in the global tmux option `@switchboard-view`.
 
 ### Where Enter lands
 
@@ -86,9 +107,9 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **It shows** the picker's list, compact: repo headers, and worktree rows with their state dot. Agents fold into the dot. There are no counts, no git status and no preview, and long names are cut short with `…`. Any [cards](#cards) go under the list.
 - **A folded repo** shows the dot of its most urgent state after its name, so a fold never hides a session that needs you. An open repo's header has no dot.
 - **Groups** get the picker's dividers, drawn across the pane, and a folded group's divider ends in its most urgent dot. Their repos aren't indented here, to leave the columns for names, so a plain rule ends the last group instead.
-- **The keys** are the picker's: `j`/`k`, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g` and `G` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
+- **The keys** are the picker's: `j`/`k`, `[`/`]` to switch views, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g`, `G`, `[` and `]` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
-- **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card.
+- **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card, except as [the agent view](#in-the-sidebar) says.
 
 Each sidebar's fzf listens on a local port, which it records with a random key in its pane's `@switchboard-sidebar` option. That option is also how `prefix b` finds the window's sidebar. A pane it has just opened holds `starting` until fzf records its port, and keeps the window's layout from before it in `@switchboard-layout`. If you split or close a pane while the sidebar is open, that layout no longer fits, and closing the sidebar leaves the widths as they are.
 
@@ -160,6 +181,28 @@ The keys:
 
 **The cards stand in** for the [status-bar segment](#tmux-setup) and the alert's message. A client whose current window has a sidebar shows no segment, `prefix w` hint included, and gets no message. The sound still plays. Close the sidebar, or go to a window without one, and the segment comes back.
 
+### In the sidebar
+
+```
+▲ widget/fix-login · claude
+  asks: keep the old API?
+✓ gadget/main · codex
+  done: refactor the parser
+● ◉ widget/main · claude
+  working: fix flaky test
+○ widget/fix-login · teammate
+  idle
+```
+
+`[` or `]` switches the sidebar to [the agent view](#the-agent-view), and every other open sidebar with it, since the view is shared.
+
+- **Each agent** takes two lines, as a card does: the mark, its session and label, then why. The marks are the cards' ▲ and ✓, with a count for several prompts, and the picker's dots for working and idle.
+- **No cards.** The list already shows every agent that needs you or is done, so there's no stack under it. The status-bar segment still hides, as it does for any sidebar.
+- **Agents in the sidebar's own session** are listed too, with `◉`, ranked like any other.
+- **Switching views** puts the cursor on the top agent, or back in the tree on the current session's row.
+- **Arriving puts it on the top agent.** When you come to a window with a sidebar in the agent view, after Enter in another sidebar, a pick in the picker, or any other switch, its cursor goes to the top row, so Enter lands on the next agent that needs you. With the `session-window-changed` hook in [tmux setup](#tmux-setup), that covers switching windows within a session too.
+- **Otherwise, the cursor keeps its agent,** as the list re-ranks under it. If its agent goes, it moves to the next one, else the top.
+
 ### The binding
 
 ```tmux
@@ -206,7 +249,7 @@ In the picker, green means finished and a filled dot means you haven't seen it y
 
 After you approve a slow command, such as a test run or a build, ▲ stays until the command finishes, and so does its [card](#cards). Claude Code sends no event between your approval and the end of the tool, so switchboard can't tell that you've answered.
 
-To soften this, your status bar never lists the session you're in, and a sidebar shows no cards for its own session. While you watch the build, nothing shows for it. ▲ only appears if you switch away before it ends. With several clients, each one's status bar leaves out its own session.
+To soften this, your status bar never lists the session you're in, and a sidebar shows no cards for its own session. While you watch the build, nothing shows for it. ▲ only appears if you switch away before it ends. With several clients, each one's status bar leaves out its own session. [The agent view](#the-agent-view) lists every agent, your own session's included, so there ▲ shows until the command ends.
 
 Interrupting a turn sends no event either, so the agent shows working until Claude Code's idle notification turns it idle. The same notification clears a question or permission prompt you dismissed: Claude Code sends it only when nothing is loading and no dialog is on screen.
 
@@ -249,6 +292,7 @@ bind b run-shell "switchboard sidebar --toggle #{pane_id}"
 set-hook -g client-session-changed 'run-shell -b "switchboard seen #{q:session_name}"'
 set-hook -g session-created 'run-shell -b "switchboard refresh"'
 set-hook -g session-closed 'run-shell -b "switchboard refresh"'
+set-hook -g session-window-changed 'run-shell -b "switchboard refresh"'
 set-hook -g client-light-theme 'run-shell -b "switchboard refresh"'
 set-hook -g client-dark-theme 'run-shell -b "switchboard refresh"'
 run-shell -b "switchboard refresh"
@@ -260,6 +304,7 @@ set -g status-right-length 80
 - **`prefix b`** opens or closes [the sidebar](#the-sidebar).
 - **`client-session-changed`** runs `switchboard seen` for the session you've switched to, which marks its done agents seen. `#{q:…}` quotes the name for the shell, so names with spaces, quotes or `$` are safe.
 - **`session-created` and `session-closed`** refresh when a session comes or goes, so open sidebars add or drop it, and no status bar keeps naming a closed session. Without them, that waits for the next state change.
+- **`session-window-changed`** refreshes when you switch windows within a session, so a sidebar in [the agent view](#in-the-sidebar) that you arrive at puts its cursor on the top agent. Without it, that waits for the next redraw.
 - **`client-light-theme` and `client-dark-theme`** refresh when your terminal tells tmux it has switched between light and dark mode, so open sidebars [follow it](#the-picker). Not every terminal tells tmux. Without them, or when yours doesn't, a sidebar follows at its next redraw.
 - **`switchboard refresh`** fills the status bar when the config loads. After that, every change refreshes it.
 - **`#{E:@attention}`** shows the segment. switchboard sets `@attention` on each session, as a format with tmux's theme colours, which `E:` expands. To keep an existing `status-right`, add `#{E:@attention}` to it rather than replacing it.

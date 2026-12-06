@@ -118,6 +118,19 @@ def test_oldest_first_by_the_cards_time_and_in_tmuxs_order_on_a_tie():
 def test_why_is_the_newest_prompts_reason_or_the_finished_task(pane, why):
     (found,) = cards.build([pane], "")
     assert found.why == why
+    assert cards.why(pane) == why
+
+
+@pytest.mark.parametrize(
+    ("pane", "why"),
+    [
+        (agent("a", turn="working", task="fix the login"), "working: fix the login"),
+        (agent("a", turn="working"), "working"),
+        (agent("a", task="fix the login"), "idle"),
+    ],
+)
+def test_why_names_a_working_agents_task_and_an_idle_one(pane, why):
+    assert cards.why(pane) == why
 
 
 @pytest.mark.parametrize(
