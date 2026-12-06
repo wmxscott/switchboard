@@ -33,10 +33,11 @@ j/k move · / search · tab fold · ↵ switch · q/esc close
 The picker draws its icons from a [Nerd Font](https://www.nerdfonts.com): the sketch above stands in plain characters for them, and leaves out the dots' [colours](#states).
 
 - **Repo headers** show the repo's name, or its [label](#project-labels), and how many of its sessions need you, are done or are working. A caret pointing down is open, and one pointing right is folded.
+- **Group dividers** head the repos of each [group](#project-labels) in your config, such as `▾ 🔧 tools  1 done ───`, with the group's counts. The group's repos sit indented under it, and Tab on the divider folds them all. Without any groups in the config, there are no dividers.
 - **Worktree rows** show the branch (in "other", the session's name), its git status and the most urgent agent's state. `~2` is two uncommitted changes, and `↑3` is three commits not pushed. A green circled dot marks the session you're in, and the cursor starts there.
 - **Agent rows** sit under their worktree, in a softer colour, each starting with its state's dot. Each names the agent by its label, `claude`, `codex` or `pi`, or `teammate` for an agent-team teammate in its own pane, then the window it's in. Enter on one lands on its pane.
-- **Order:** repos alphabetically, then "other" for sessions outside any repo. Within a repo, the default branch comes first, then the rest alphabetically.
-- **The preview** on the right shows the session's folder, its windows with an agent's icon on the window that holds it, and the last lines of the pane Enter [lands on](#where-enter-lands), or of its active pane when it has no agents. So you can see what an agent is asking before you switch.
+- **Order:** groups in the config's order, each with its repos alphabetically, then repos in no group alphabetically, then "other" for sessions outside any repo. Within a repo, the default branch comes first, then the rest alphabetically.
+- **The preview** on the right shows the session's group, if it has one, its folder, its windows with an agent's icon on the window that holds it, and the last lines of the pane Enter [lands on](#where-enter-lands), or of its active pane when it has no agents. So you can see what an agent is asking before you switch. On a repo header, it shows the repo's sessions and their agents, and on a group divider, its repos and theirs.
 
 Git status is read for every worktree at once, with a one-second limit. A slow or broken repo shows no status rather than holding up the list.
 
@@ -50,7 +51,7 @@ The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mo
 |---|---|
 | `j` / `k` | Move |
 | `/` | Search. After that, `j`, `k` and `q` type letters, and the arrow keys move |
-| Tab | Fold or unfold the highlighted row's repo |
+| Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group |
 | Enter | Switch to the highlighted session, onto the pane of [one of its agents](#where-enter-lands). On an agent row, onto that agent's pane. On a repo header, nothing |
 | `q` / Esc | Close. While searching, Esc clears the search and goes back to `j` and `k` |
 
@@ -84,6 +85,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 
 - **It shows** the picker's list, compact: repo headers, and worktree rows with their state dot. Agents fold into the dot. There are no counts, no git status and no preview, and long names are cut short with `…`. Any [cards](#cards) go under the list.
 - **A folded repo** shows the dot of its most urgent state after its name, so a fold never hides a session that needs you. An open repo's header has no dot.
+- **Groups** get the picker's dividers, drawn across the pane, and a folded group's divider ends in its most urgent dot. Their repos aren't indented here, to leave the columns for names, so a plain rule ends the last group instead.
 - **The keys** are the picker's: `j`/`k`, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g` and `G` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
 - **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card.
@@ -433,7 +435,7 @@ group = "tools"
 path = "~/src/widget"
 ```
 
-That labels the repo at `~/src/widget` as `🔧 tools/widget`. A project's own `icon` wins over its group's. A project's `path` can be any checkout or worktree of the repo, and labels all of it. Entries without a `name`, or with a relative `path`, are skipped.
+That puts the repo at `~/src/widget` under a `🔧 tools` divider, labelled `🔧 widget`. A project's own `icon` wins over its group's. Groups appear in the order of their `[[groups]]` entries, and a group a project names without an entry comes after them. A project's `path` can be any checkout or worktree of the repo, and labels all of it. Entries without a `name`, or with a relative `path`, are skipped.
 
 Before 1.5.0, switchboard read [herdr-projects](https://github.com/wmxscott/herdr-projects)' project list instead. That list has the same shape, so copying it keeps your labels:
 

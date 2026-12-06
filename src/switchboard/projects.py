@@ -14,9 +14,29 @@ RELATIVE_PATH = "switchboard/config.toml"
 
 
 @dataclass(frozen=True)
+class Group:
+    name: str
+    icon: str = ""
+    rank: int = 0
+
+    def __str__(self) -> str:
+        return f"{self.icon} {self.name}" if self.icon else self.name
+
+
+@dataclass(frozen=True)
 class Label:
     icon: str
-    title: str
+    name: str
+    group: Group | None = None
+
+    @property
+    def title(self) -> str:
+        return f"{self.group.name}/{self.name}" if self.group else self.name
+
+    @property
+    def short(self) -> str:
+        """The label under its group's header: without the group."""
+        return f"{self.icon} {self.name}" if self.icon else self.name
 
     def __str__(self) -> str:
         return f"{self.icon} {self.title}" if self.icon else self.title
@@ -29,20 +49,29 @@ class Project:
 
 
 def load(path: Path | None = None) -> list[Project]:
-    """The config's projects, leaving out any entry without a name or an absolute path."""
+    """The config's projects, leaving out any entry without a name or an absolute path. Groups rank
+    in the config's order, and any it names without declaring rank after them."""
     try:
         path = path or Path(os.environ.get("XDG_CONFIG_HOME") or "~/.config", RELATIVE_PATH)
         data = tomllib.loads(path.expanduser().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    icons = {_str(g, "name"): _str(g, "icon") for g in _tables(data, "groups") if _str(g, "name")}
+    groups: dict[str, Group] = {}
+    for table in _tables(data, "groups"):
+        name = _str(table, "name")
+        if name and name not in groups:
+            groups[name] = Group(name, _str(table, "icon"), len(groups))
+    declared = len(groups)
     projects = []
     for entry in _tables(data, "projects"):
-        name, group = _str(entry, "name"), _str(entry, "group")
+        name, group_name = _str(entry, "name"), _str(entry, "group")
         where = os.path.expanduser(_str(entry, "path"))
         if name and os.path.isabs(where):
-            icon = _str(entry, "icon") or icons.get(group, "")
-            projects.append(Project(where, Label(icon, f"{group}/{name}" if group else name)))
+            group = groups.get(group_name) or (
+                Group(group_name, "", declared) if group_name else None
+            )
+            icon = _str(entry, "icon") or (group.icon if group else "")
+            projects.append(Project(where, Label(icon, name, group)))
     return projects
 
 

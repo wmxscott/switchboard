@@ -15,14 +15,17 @@ from pathlib import Path
 
 import pytest
 
-from switchboard import cli, model, picker
+from switchboard import cli, model, picker, preview
 from switchboard.git import Status, Worktree
 from switchboard.model import Model, Repo, Row
-from switchboard.projects import Label
+from switchboard.projects import Group, Label
 from switchboard.tmux import Pane, Session
 
 CLIENT = "/dev/ttys001"
-KEYS = "j:down,k:up,q:abort"
+KEYS = (
+    "j,down:down+transform([ {3} = rule ] && echo down),"
+    "k,up:up+transform([ {3} = rule ] && echo up),q:abort"
+)
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, SUBTEXT, OVERLAY = "38;2;202;211;245", "38;2;165;173;203", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
@@ -481,6 +484,92 @@ def test_tab_folds_and_keeps_the_cursor_on_the_header(cache):
     ]
 
 
+def grouped() -> Model:
+    """The fixture with widget in the `tools` group, and a second tools repo."""
+    found = fixture()
+    gadget, widget = found.repos
+    tools = Group("tools", "T")
+    widget = dataclasses.replace(widget, label=Label("W", "widget", tools))
+    sprocket = Repo(
+        "/s/.git", "sprocket", "main", (worktree("s", "main", "/s"),), Label("", "sprocket", tools)
+    )
+    return Model((widget, sprocket, gadget), found.other)
+
+
+TOOLS = "T tools  1 needs you · 1 working"
+WIDGET_ROWS = [(s, p, "1", d) for s, p, _, d in RENDERED[4:10]]
+GROUPED = [
+    ("", "", "0", f"{OPEN} {TOOLS} " + "─" * (picker.WIDTH - len(TOOLS) - 3)),
+    ("", "", "1", f"  {OPEN} W widget  1 needs you · 1 working"),
+    *[(s, p, g, f"  {d}") for s, p, g, d in WIDGET_ROWS],
+    ("", "", "2", f"  {OPEN} sprocket"),
+    ("s", "", "2", "  │   main"),
+    ("", "", "3", f"{OPEN} gadget  1 done"),
+    *[(s, p, "3", d) for s, p, _, d in RENDERED[1:3]],
+    ("", "", "4", f"{OPEN} other"),
+    *[(s, p, "4", d) for s, p, _, d in RENDERED[11:]],
+]
+
+
+def test_a_groups_repos_sit_indented_under_its_divider():
+    groups = picker.render(grouped(), "w/main")
+    assert fields(picker.lines(groups)) == GROUPED
+    assert [group.get("parent") for group in groups] == [None, 0, 0, None, None]
+    assert [group["title"] for group in groups] == [
+        "tools/",
+        "tools/widget",
+        "tools/sprocket",
+        "gadget",
+        "other",
+    ]
+
+
+def test_only_the_compact_list_ends_the_last_group_with_a_rule():
+    compact = fields(picker.lines(picker.render(grouped(), "", compact=True)))
+    assert [field[2] for field in compact][7:9] == ["rule", "3"]
+    assert compact[1][3] == f"{OPEN} W widget"
+    assert compact[6][3] == "│   main"
+    alone = picker.render(Model(grouped().repos[:2]), "", compact=True)
+    assert "rule" not in [field[2] for field in fields(picker.lines(alone))]
+
+
+def test_without_any_group_there_are_no_group_headers():
+    assert fields(picker.lines(picker.render(fixture(), "w/main"))) == RENDERED
+
+
+def test_folding_a_group_hides_its_repos_and_keeps_their_folds(tmp_path, monkeypatch):
+    monkeypatch.delenv("FZF_QUERY", raising=False)
+    monkeypatch.delenv("FZF_INPUT_STATE", raising=False)
+    cache = str(tmp_path)
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main")))
+    rows = f"reload:{shlex.join([sys.executable, '-m', 'switchboard', '__rows', cache])}"
+    assert picker.fold(cache, "2") == f"pos(9)+{rows}"
+    assert picker.fold(cache, "0") == f"pos(1)+{rows}"
+    assert fields(picker.rows(cache).splitlines()) == [
+        ("", "", "0", f"{SHUT}{GROUPED[0][3][1:]}"),
+        *GROUPED[10:],
+    ]
+    assert picker.fold(cache, "3") == f"pos(2)+{rows}"
+    assert picker.fold(cache, "rule") == ""
+    picker.fold(cache, "0")
+    assert fields(picker.rows(cache).splitlines())[8:10] == [
+        ("", "", "2", f"  {SHUT} sprocket"),
+        ("", "", "3", f"{SHUT} gadget  1 done"),
+    ]
+
+
+@pytest.mark.parametrize(("field", "out"), [("'rule'", "down\n"), ("'1'", "")])
+def test_j_steps_over_the_rule(field, out):
+    step = KEYS.split(",k,")[0].partition("transform(")[2].removesuffix(")")
+    assert sh(step.replace("{3}", field)) == out
+
+
+def test_a_shut_group_shows_its_most_urgent_dot_in_the_compact_list():
+    groups = picker.render(grouped(), "w/main", compact=True)
+    assert fields(picker.lines(groups, {0}))[0] == ("", "", "0", f"{SHUT} T tools \x1f ", FILL)
+    assert fields(picker.lines(groups))[0] == ("", "", "0", f"{OPEN} T tools \x1f", "")
+
+
 def test_tab_while_searching_reloads_without_moving_the_cursor(cache, monkeypatch):
     monkeypatch.setenv("FZF_QUERY", "zed")
     monkeypatch.setenv("FZF_INPUT_STATE", "enabled")
@@ -499,8 +588,43 @@ def test_the_preview_runs_through_its_hidden_command(stubs, session, out):
     stubs.tmux.answer("*", code=1, stderr="no server running\n")
     (command,) = [arg for arg in picker.fzf_args("/f", None) if arg.startswith("--preview=")]
     command = command.removeprefix("--preview=")
-    assert shlex.split(command) == [sys.executable, "-m", "switchboard", "__preview", "{1}", "{2}"]
-    assert plain(sh(command.replace("{1}", session).replace("{2}", "'%3'"))) == out
+    expected = [sys.executable, "-m", "switchboard", "__preview", "{1}", "{2}", "/f", "{3}"]
+    assert shlex.split(command) == expected
+    filled = command.replace("{1}", session).replace("{2}", "'%3'").replace("{3}", "'1'")
+    assert plain(sh(filled)) == out
+
+
+def test_the_preview_names_the_lines_group_first(stubs, tmp_path):
+    stubs.tmux.answer("*", code=1, stderr="no server running\n")
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main")))
+    (command,) = [
+        arg for arg in picker.fzf_args(str(tmp_path), None) if arg.startswith("--preview=")
+    ]
+    command = command.removeprefix("--preview=").replace("{2}", "''")
+    assert plain(sh(command.replace("{1}", "w/main").replace("{3}", "'1'"))) == "T tools\nw/main\n"
+    assert plain(sh(command.replace("{1}", "gadget").replace("{3}", "'3'"))) == "gadget\n"
+    assert plain(sh(command.replace("{1}", "''").replace("{3}", "'rule'"))) == ""
+
+
+def test_a_repo_headers_preview_shows_its_group_and_sessions(tmp_path):
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main")))
+    shown = plain(preview.header(str(tmp_path), "1")).splitlines()
+    assert shown == ["T tools", "W widget", "", *(d for *_, d in WIDGET_ROWS)]
+    assert plain(preview.header(str(tmp_path), "3")).splitlines()[:2] == ["gadget", ""]
+    assert plain(preview.header(str(tmp_path), "1", 3)).splitlines() == shown[:3]
+
+
+def test_a_group_headers_preview_shows_its_repos(tmp_path):
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main")))
+    assert plain(preview.header(str(tmp_path), "0")).splitlines() == [
+        "T tools",
+        "",
+        "W widget",
+        *(d for *_, d in WIDGET_ROWS),
+        "",
+        "sprocket",
+        "│   main",
+    ]
 
 
 def test_tab_binding_runs_through_the_hidden_commands(cache):

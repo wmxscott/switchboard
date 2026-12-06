@@ -9,7 +9,7 @@ from conftest import git, real
 
 from switchboard import model
 from switchboard.git import Status, Worktree
-from switchboard.projects import Label, Project
+from switchboard.projects import Group, Label, Project
 from switchboard.tmux import Pane, Session
 
 
@@ -119,6 +119,15 @@ def test_repos_sort_by_label_title_ignoring_the_icon(repos):
     found = model.build(sessions, [], labelled)
     assert [str(repo.label or repo.title) for repo in found.repos] == ["! a-tools/widget", "gadget"]
     assert [repo.title for repo in model.build(sessions, []).repos] == ["gadget", "widget"]
+
+
+def test_grouped_repos_come_first_in_their_groups_rank(repos):
+    widget, gadget = layout_and_clone(repos)
+    sessions = [Session("g", "", str(gadget)), Session("w", "", str(widget / "main"))]
+    labelled = [Project(str(widget), Label("", "widget", Group("zz", "", 0)))]
+    found = model.build(sessions, [], labelled)
+    assert [repo.title for repo in found.repos] == ["zz/widget", "gadget"]
+    assert found.repos[0].group == Group("zz", "", 0)
 
 
 def test_load_reads_the_project_list(stubs, repos):

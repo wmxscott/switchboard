@@ -8,7 +8,7 @@ import pytest
 from conftest import real
 
 from switchboard import projects
-from switchboard.projects import Label, Project
+from switchboard.projects import Group, Label, Project
 
 
 def write_list(text: str) -> Path:
@@ -49,11 +49,12 @@ def test_a_projects_icon_wins_over_its_groups():
     )
     home = str(Path.home())
     found = projects.load()
+    tools = Group("tools", "T", 0)
     assert found == [
-        Project(f"{home}/widget", Label("T", "tools/widget")),
-        Project("/srv/gadget", Label("G", "tools/gadget")),
+        Project(f"{home}/widget", Label("T", "widget", tools)),
+        Project("/srv/gadget", Label("G", "gadget", tools)),
         Project(f"{home}/loose", Label("L", "loose")),
-        Project(f"{home}/plain", Label("", "nogroup/plain")),
+        Project(f"{home}/plain", Label("", "plain", Group("nogroup", "", 1))),
     ]
     assert [str(project.label) for project in found] == [
         "T tools/widget",
@@ -61,6 +62,30 @@ def test_a_projects_icon_wins_over_its_groups():
         "L loose",
         "nogroup/plain",
     ]
+
+
+def test_groups_rank_in_the_configs_order():
+    write_list(
+        """
+        [[groups]]
+        name = "zeta"
+
+        [[groups]]
+        name = "alpha"
+
+        [[projects]]
+        name = "a"
+        group = "alpha"
+        path = "/a"
+
+        [[projects]]
+        name = "z"
+        group = "zeta"
+        path = "/z"
+        """
+    )
+    assert [p.label.group for p in projects.load()] == [Group("alpha", "", 1), Group("zeta", "", 0)]
+    assert [p.label.short for p in projects.load()] == ["a", "z"]
 
 
 def test_bad_entries_are_left_out():

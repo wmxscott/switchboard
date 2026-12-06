@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ import sys
 import tempfile
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -29,7 +31,9 @@ if TYPE_CHECKING:
     from switchboard.tmux import Pane
 
 MIN_FZF = (0, 59)
-KEYS = "j:down,k:up,q:abort"
+RULE = "rule"  # the group field of the rule after the last group, which `j` and `k` step over
+STEP = f"[ {{3}} = {RULE} ] && echo"
+KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),q:abort"
 HELD = "j,k,/,q"
 # fzf drops any change to the query made while its input is hidden, which Esc's transform ends with,
 # so `/` clears the query once the input shows, and Esc only searches for nothing.
@@ -48,10 +52,15 @@ WORD = {ps.NEEDS: "needs you", ps.DONE: "done", ps.WORKING: "working", ps.IDLE: 
 SGR = {ps.NEEDS: "red", ps.DONE: "green", ps.WORKING: "peach", ps.IDLE: "green"}
 SUMMED = (ps.NEEDS, ps.DONE, ps.WORKING)
 TEXT, BOLD, DIM, LINE = "text", "bold text", "subtext0", "overlay1"
+GROUP = "bold mauve"
 MUTED, CURRENT = "dim overlay0", "bold green"
-WIDTH, NARROW = 40, 20
-NARROW_TITLE = NARROW + 3  # a shut header with its dot as wide as a worktree row
+WIDTH, NARROW = 40, 22
+NARROW_TITLE = NARROW + 2  # a shut header with its dot as wide as a worktree row
 APART = "\t"  # a compact line's dot is a field of its own, which the sidebar places
+FILL = "\x1f"  # a compact line's rule, which the sidebar draws to its edge
+RULED = "─"
+INDENT = "  "  # a group's repos in the full list
+STYLES = re.compile(r"\x1b\[[0-9;]*m")
 
 MODEL, FOLDED = "model.json", "folded.json"
 
@@ -128,7 +137,7 @@ def fzf_args(folder: str, at: int | None) -> list[str]:
     preview = shlex.join([*command(), "__preview"])
     return [
         *list_args(folder, at, KEYS, (HINT, SEARCH_HINT), "abort"),
-        f"--preview={preview} {{1}} {{2}}",
+        f"--preview={preview} {{1}} {{2}} {shlex.quote(folder)} {{3}}",
         f"--preview-window={PREVIEW}",
         "--bind",
         "enter:transform:[ -n {1} ] && echo accept",
@@ -182,48 +191,128 @@ def back(hint: str, held: str = HELD) -> str:
 
 
 def render(found: Model, current: str, compact: bool = False) -> list[Group]:
-    """Each group's title, its header open and shut, and its lines: the repos, then "other". The
-    compact list has no agent lines, counts or git status, and cuts long names short. Its shut
-    header shows the group's most urgent dot instead, so that a fold never hides one. Its dots
-    come after `APART`, for the sidebar to place."""
-    named: list[tuple[str, Mapping[str, int], Sequence[Row]]] = [
-        (str(repo.label) if repo.label else repo.name, repo.counts, repo.rows)
-        for repo in found.repos
-    ]
-    if found.other:
-        named.append(("other", Counter(row.state for row in found.other if row.state), found.other))
-    every = [row for *_, members in named for row in members]
+    """Each fold's title, its header open and shut, and its lines: the repos, under a divider for
+    each config group when any repo has one, then "other". A group's divider is a fold of its own,
+    with no lines, whose index its repos' folds carry as `parent`, and folding it hides them all.
+    The full list indents a group's repos. The compact list keeps its columns for names instead,
+    and ends the last group with a plain rule, the next fold's `above`. It has no agent lines,
+    counts or git status, and cuts long names short. Its shut header shows the fold's
+    most urgent dot instead, so that a fold never hides one. Its dots come after `APART`, and its
+    rules are a `FILL`, for the sidebar to place and draw."""
+    folds = _folds(found)
+    every = [row for fold in folds for row in fold.rows]
     width = min(NARROW if compact else WIDTH, max((len(_name(row)) for row in every), default=0))
     status_width = 0 if compact else max((len(_status(row)) for row in every), default=0)
+    nested = not compact and any(fold.group for fold in folds)
+    span = 4 + width + (2 + status_width if status_width else 0) + 3
+    span = span if compact else max(span + (len(INDENT) if nested else 0), WIDTH)
     groups: list[Group] = []
-    for index, (title, counts, members) in enumerate(named):
+    for index, fold in enumerate(folds):
+        indent = INDENT if nested and fold.parent is not None else ""
         body = []
-        for row in members:
-            display = _worktree(row, current, width, status_width, compact)
+        for row in fold.rows:
+            display = indent + _worktree(row, current, width, status_width, compact)
             target = row.target
             body.append(_line(row.session.name, target.id if target else "", index, display))
             body += [
-                _line(row.session.name, agent.id, index, _agent(agent, n == len(row.agents) - 1))
+                _line(
+                    row.session.name,
+                    agent.id,
+                    index,
+                    indent + _agent(agent, n == len(row.agents) - 1),
+                )
                 for n, agent in enumerate(() if compact else row.agents)
             ]
-        shown = {} if compact else counts
-        name = _cut(title, NARROW_TITLE) if compact else title
-        state = ps.most_urgent(counts) if compact else None
+        shown = {} if compact else fold.counts
+        name = _cut(fold.name, NARROW_TITLE) if compact else fold.name
+        state = ps.most_urgent(fold.counts) if compact else None
         dot = f" {APART}{sgr(SGR[state], ICON[state])}" if state else ""
-        groups.append(
-            {
-                "title": title,
-                "open": _line("", "", index, _header(OPEN, name, shown)),
-                "shut": _line("", "", index, _header(SHUT, name, shown) + dot),
-                "rows": body,
-            }
-        )
+        heads = [
+            indent + _header(caret, name, shown, GROUP if fold.group else BOLD)
+            for caret in (OPEN, SHUT)
+        ]
+        if fold.group:
+            heads = [_ruled(head, span, compact) for head in heads]
+            dot = (dot or APART) if compact else ""
+        group: Group = {
+            "title": fold.title,
+            "name": fold.name,
+            "open": _line("", "", index, heads[0] + (APART if compact and fold.group else "")),
+            "shut": _line("", "", index, heads[1] + dot),
+            "rows": body,
+        }
+        if fold.parent is not None:
+            group["parent"] = fold.parent
+            group["group"] = folds[fold.parent].name
+        if fold.above and compact:
+            group["above"] = f"\t\t{RULE}\t{_ruled('', span, compact)}{APART}"
+        groups.append(group)
     return groups
+
+
+def _ruled(text: str, span: int, compact: bool) -> str:
+    """`text`, then a rule to the edge: the sidebar's, which it draws, else the list's `span`."""
+    gap = " " if text else ""
+    if compact:
+        return f"{text}{gap}{FILL}"
+    return f"{text}{gap}{sgr(LINE, RULED * max(3, span - len(plain(text + gap))))}"
+
+
+def fill(text: str, room: int) -> str:
+    """`text` with its `FILL` drawn as a rule `room` columns long."""
+    return text.replace(FILL, sgr(LINE, RULED * max(0, room)))
+
+
+def plain(text: str) -> str:
+    return STYLES.sub("", text)
+
+
+@dataclass
+class _Fold:
+    title: str
+    name: str
+    counts: Counter[str]
+    rows: Sequence[Row] = ()
+    parent: int | None = None
+    group: bool = False
+    above: bool = False
+
+
+def _folds(found: Model) -> list[_Fold]:
+    """What `render` draws, fold by fold. A group's title ends in `/`, which no repo's can."""
+    grouping = any(repo.group for repo in found.repos)
+    folds: list[_Fold] = []
+    section: int | None = None
+    for repo in found.repos:
+        group = repo.group if grouping else None
+        if not group:
+            section = None
+        elif section is None or folds[section].title != f"{group.name}/":
+            section = len(folds)
+            folds.append(_Fold(f"{group.name}/", str(group), Counter(), group=True))
+        if section is not None:
+            folds[section].counts.update(repo.counts)
+        label = repo.label
+        name = (label.short if section is not None else str(label)) if label else repo.name
+        folds.append(_Fold(repo.title, name, repo.counts, repo.rows, section))
+    if found.other:
+        counts = Counter(row.state for row in found.other if row.state)
+        folds.append(_Fold("other", "other", counts, found.other))
+    after = next((n for n, fold in enumerate(folds) if fold.group), None)
+    if after is not None:
+        last = max(n for n, fold in enumerate(folds) if fold.parent is not None)
+        if last + 1 < len(folds):
+            folds[last + 1].above = True
+    return folds
 
 
 def lines(groups: Sequence[Group], folded: Iterable[int] = ()) -> Iterator[str]:
     folded = set(folded)
     for index, group in enumerate(groups):
+        if group.get("parent") in folded:
+            continue
+        if "above" in group:
+            yield group["above"]
         shut = index in folded
         yield group["shut" if shut else "open"]
         if not shut:
@@ -234,6 +323,18 @@ def cursor(groups: Sequence[Group], session: str) -> int | None:
     """The position of `session`'s worktree line, counting from 1."""
     found = (n for n, line in enumerate(lines(groups), 1) if line.partition("\t")[0] == session)
     return next(found, None) if session else None
+
+
+def group_of(folder: str, fold: str) -> str:
+    """The name of the group that holds the fold numbered `fold`, as its header shows it, or ""."""
+    if not (folder and fold.isdecimal()):
+        return ""
+    try:
+        groups, _ = cached(folder)
+    except (OSError, ValueError):
+        return ""
+    index = int(fold)
+    return groups[index].get("group", "") if index < len(groups) else ""
 
 
 def rows(folder: str) -> str:
@@ -255,8 +356,8 @@ def fold(folder: str, group: str, read0: bool = False) -> str:
     reload = f"reload:{shlex.join([*command(), '__rows0' if read0 else '__rows', folder])}"
     if os.environ.get("FZF_INPUT_STATE") == "enabled" and os.environ.get("FZF_QUERY"):
         return reload
-    above = groups[:index]
-    header = 1 + sum(1 + (0 if i in folded else len(g["rows"])) for i, g in enumerate(above))
+    above = 1 if "above" in groups[index] else 0
+    header = 1 + above + sum(1 for _ in lines(groups[:index], folded))
     return f"pos({header})+{reload}"
 
 
@@ -269,11 +370,11 @@ def _hints(text: str) -> str:
     return " \n" + "\n".join(sgr(MUTED, line) for line in text.split("\n")) + "\n "
 
 
-def _header(caret: str, title: str, counts: Mapping[str, int]) -> str:
+def _header(caret: str, title: str, counts: Mapping[str, int], style: str = BOLD) -> str:
     shown = [(state, counts.get(state, 0)) for state in SUMMED]
     parts = [sgr(SGR[state], f"{n} {WORD[state]}") for state, n in shown if n]
     summary = "  " + sgr(LINE, " · ").join(parts) if parts else ""
-    return f"{sgr(TEXT, caret)} {sgr(BOLD, title)}{summary}"
+    return f"{sgr(TEXT, caret)} {sgr(style, title)}{summary}"
 
 
 def _worktree(row: Row, current: str, width: int, status_width: int, compact: bool = False) -> str:
@@ -286,7 +387,8 @@ def _worktree(row: Row, current: str, width: int, status_width: int, compact: bo
     text = _cut(_name(row), width) if compact else _name(row)
     name = sgr(TEXT, text) + " " * (width - len(text))
     apart = APART if compact and icon else ""
-    return f"{sgr(LINE, '│')} {mark} {name}{gap}{column}  {apart}{icon}".rstrip()
+    space = " " if compact else "  "
+    return f"{sgr(LINE, '│')} {mark} {name}{gap}{column}{space}{apart}{icon}".rstrip()
 
 
 def _status(row: Row) -> str:
