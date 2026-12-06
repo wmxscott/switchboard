@@ -1,6 +1,6 @@
-"""The picker's preview of a session: its name and folder, its windows, and the last lines of the
-pane picking the line lands on, else of its most urgent agent's pane, else of its active pane. Two
-tmux calls; one that fails leaves out what it would have shown."""
+"""The picker's preview of a session: its repo's group, its name and folder, its windows, and the
+last lines of the pane picking the line lands on, else of its most urgent agent's pane, else of its
+active pane. Two tmux calls; one that fails leaves out what it would have shown."""
 
 from __future__ import annotations
 
@@ -8,8 +8,8 @@ import os
 from dataclasses import dataclass
 
 from switchboard import panestate as ps
-from switchboard import run, tmux
-from switchboard.picker import BOLD, CURRENT, DIM, HERE, ICON, SGR, describe, sgr
+from switchboard import picker, run, tmux
+from switchboard.picker import BOLD, CURRENT, DIM, GROUP, HERE, ICON, SGR, describe, sgr
 from switchboard.tmux import Pane
 
 HEIGHT = 40
@@ -45,11 +45,11 @@ class Layout:
     active: Pane
 
 
-def show(session: str, height: int = HEIGHT, pane: str = "") -> str:
-    """At most `height` lines, and nothing for a repo header's empty session."""
+def show(session: str, height: int = HEIGHT, pane: str = "", group: str = "") -> str:
+    """At most `height` lines, and nothing for a header's empty session."""
     if not session:
         return ""
-    lines = [sgr(BOLD, session)]
+    lines = [*([sgr(GROUP, group)] if group else []), sgr(BOLD, session)]
     found = layout(session)
     if found:
         lines += [sgr(DIM, _home(found.path)), "", sgr(DIM, "windows")]
@@ -61,6 +61,29 @@ def show(session: str, height: int = HEIGHT, pane: str = "") -> str:
         if last is not None:
             lines += ["", sgr(DIM, describe(shown) if shown.is_agent else _plain(shown)), *last]
     return "".join(f"{line}\n" for line in lines)
+
+
+def header(folder: str, fold: str, height: int = HEIGHT) -> str:
+    """A header's preview, from the picker's cached list: its group, its name, and what it holds: a
+    repo's sessions and their agents, or a group's repos and theirs."""
+    try:
+        groups, _ = picker.cached(folder)
+    except (OSError, ValueError):
+        return ""
+    index = int(fold) if fold.isdecimal() else len(groups)
+    if index >= len(groups) or "name" not in groups[index]:
+        return ""
+    found = groups[index]
+    held = [found] if found["rows"] else [g for g in groups if g.get("parent") == index]
+    lines = [sgr(GROUP, found["group"])] if found.get("group") else []
+    lines.append(sgr(BOLD if found["rows"] else GROUP, found["name"]))
+    for each in held:
+        lines.append("")
+        if each is not found:
+            lines.append(sgr(BOLD, each["name"]))
+        cut = len(picker.INDENT) if "parent" in each else 0
+        lines += [row.split("\t", 3)[3][cut:] for row in each["rows"]]
+    return "".join(f"{line}\n" for line in lines[:height])
 
 
 def layout(session: str) -> Layout | None:

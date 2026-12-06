@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import json
 import os
@@ -20,7 +21,7 @@ import pytest
 from switchboard import attention, cards, cli, model, picker, roster, sidebar
 from switchboard.git import Status, Worktree
 from switchboard.model import Model, Repo, Row
-from switchboard.projects import Label
+from switchboard.projects import Group, Label
 from switchboard.tmux import Pane, Session
 
 PANE = "%5"
@@ -111,13 +112,13 @@ def edged(text: str, dot: str, width: int = WIDTH) -> str:
 
 LISTED = [
     ("", "", "0", f"{OPEN} gadget"),
-    ("gadget", "%3", "0", "│   main     ", FILL),
+    ("gadget", "%3", "0", "│   main    ", FILL),
     ("", "", "1", f"{OPEN} W tools/widget"),
-    ("w/main", "%1", "1", f"│ {HERE} main     ", FILL),
-    ("w/feat/x", "%1", "1", "│   feat/x   ", FILL),
+    ("w/main", "%1", "1", f"│ {HERE} main    ", FILL),
+    ("w/feat/x", "%1", "1", "│   feat/x  ", FILL),
     ("w/zed", "", "1", "│   zed"),
     ("", "", "2", f"{OPEN} other"),
-    ("scratch", "%9", "2", "│   scratch  ", DOT),
+    ("scratch", "%9", "2", "│   scratch ", DOT),
     ("home", "", "2", "│   home"),
 ]
 
@@ -169,7 +170,7 @@ def test_the_compact_list_has_worktrees_and_their_dots_only():
     """Each dot is a field of its own, for the sidebar to place."""
     groups = picker.render(fixture(), "w/main", compact=True)
     assert fields(picker.lines(groups)) == LISTED
-    assert [group["title"] for group in groups] == ["gadget", "W tools/widget", "other"]
+    assert [group["title"] for group in groups] == ["gadget", "tools/widget", "other"]
     lines = [line.split("\t")[3:] for line in picker.lines(groups)]
     assert lines[0] == [f"{esc(TEXT, OPEN)} {esc(f'1;{TEXT}', 'gadget')}"]
     assert lines[3][0].startswith(
@@ -186,7 +187,7 @@ def test_the_compact_list_cuts_long_names_short_to_keep_the_dots():
         (Repo("/w", "w", "main", (worktree("w/long", long, "/w", (1, "lead", "done")),)),)
     )
     shown = fields(picker.lines(picker.render(found, "", compact=True)))[1][3:]
-    assert shown == (f"│   {long[: picker.NARROW - 1]}…  ", FILL)
+    assert shown == (f"│   {long[: picker.NARROW - 1]}… ", FILL)
     assert fields(picker.lines(picker.render(found, "")))[1][3].startswith(f"│   {long}  ")
 
 
@@ -219,8 +220,8 @@ def test_a_long_title_is_cut_short_to_keep_a_folded_repo_s_dot():
     )
     groups = picker.render(found, "", compact=True)
     shut = fields(picker.lines(groups, folded=[0]))[0][3:]
-    assert shut == (f"{SHUT} {long[:22]}… ", FILL)
-    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:22]}…"
+    assert shut == (f"{SHUT} {long[:23]}… ", FILL)
+    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:23]}…"
     assert groups[0]["title"] == long
     assert fields(picker.lines(picker.render(found, "")))[0][3].startswith(f"{OPEN} {long}  ")
 
@@ -300,9 +301,9 @@ def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(t
     row = worktree("w/long", "feat/" + long, "/w", (1, "lead", "done"))
     groups = picker.render(Model((Repo("/w", long, "main", (row,)),)), "", compact=True)
     (tmp_path / picker.MODEL).write_text(json.dumps(groups))
-    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│   feat/{long[:14]}…   {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│   feat/{long[:16]}… {FILL}"
     (tmp_path / picker.FOLDED).write_text("[0]")
-    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:22]}…  {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:23]}… {FILL}"
 
 
 @pytest.mark.parametrize(("keys", "move"), [("j,down", "down"), ("k,up", "up")])
@@ -391,7 +392,7 @@ def test_a_fold_or_a_resize_fits_the_stack_again(stubs, monkeypatch, sized, tmp_
         ("gadget", "%3", "", "✓ gadget · claude\n  done"),
     ]
     assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│   main", FILL, 41)
-    assert fields(items(sh(resize, FZF_COLUMNS="16")))[1][3] == f"│   main     {FILL}"
+    assert fields(items(sh(resize, FZF_COLUMNS="16")))[1][3] == f"│   main    {FILL}"
 
 
 def test_tab_folds_through_the_hidden_commands_and_reloads_nul_separated_items(tmp_path, sized):
@@ -1291,3 +1292,22 @@ def test_the_sidebar_starts_fzf_again_in_the_new_theme_keeping_its_folder(
     assert first["first"] == f"pos({rows.index('w/main') + 1})"
     assert second["first"] == f"pos({rows.index('w/feat/x') + 1})"
     assert not list(tmp_path.glob("switchboard-*"))
+
+
+def test_a_groups_divider_and_the_closing_rule_reach_the_edge(tmp_path, sized):
+    tools = Group("tools", "T")
+    found = fixture()
+    gadget, widget = found.repos
+    widget = dataclasses.replace(widget, label=Label("W", "widget", tools))
+    groups = picker.render(Model((widget, gadget)), "", compact=True)
+    (tmp_path / picker.MODEL).write_text(json.dumps(groups))
+    shown = fields(items(sidebar.rows(str(tmp_path))))
+    assert shown[0] == ("", "", "0", f"{OPEN} T tools " + "─" * (WIDTH - 1 - 10))
+    assert ("", "", "rule", "─" * (WIDTH - 1)) in shown
+    (tmp_path / picker.FOLDED).write_text("[0]")
+    assert fields(items(sidebar.rows(str(tmp_path))))[0] == (
+        "",
+        "",
+        "0",
+        f"{SHUT} T tools " + "─" * (WIDTH - 1 - 12) + f" {FILL}",
+    )
