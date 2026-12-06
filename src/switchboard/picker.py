@@ -30,12 +30,12 @@ if TYPE_CHECKING:
 
 MIN_FZF = (0, 59)
 KEYS = "j:down,k:up,q:abort"
-HELD = "j,k,/,q"
+HELD = "j,k,/,q,[,]"
 # fzf drops any change to the query made while its input is hidden, which Esc's transform ends with,
 # so `/` clears the query once the input shows, and Esc only searches for nothing.
 SEARCH_KEYS = "show-input+clear-query+unbind({})"
 BACK_KEYS = "search()+hide-input+rebind({})"
-HINT = "j/k move · / search · tab fold · ↵ switch · q/esc close"
+HINT = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINT = "↑/↓ move · tab fold · ↵ switch · esc back"
 LOOK = ("--layout=reverse", "--height=100%", "--border=none", "--margin=0", "--padding=0")
 PREVIEW = "right,60%,border-left,noinfo"
@@ -53,7 +53,7 @@ WIDTH, NARROW = 40, 20
 NARROW_TITLE = NARROW + 3  # a shut header with its dot as wide as a worktree row
 APART = "\t"  # a compact line's dot is a field of its own, which the sidebar places
 
-MODEL, FOLDED = "model.json", "folded.json"
+MODEL, FOLDED, AGENTS = "model.json", "folded.json", "agents.json"
 
 Group = dict[str, Any]
 
@@ -71,17 +71,23 @@ def pick() -> int:
     client, current = pinned()
     if not client:
         raise PickerError("can't find the tmux client to switch")
-    from switchboard import model
+    from switchboard import model, roster
 
     # The preview, which fzf runs, inherits it.
     os.environ[theme.PICKED] = theme.detect()
-    groups = render(model.load(), current)
+    found = model.load()
+    groups = render(found, current)
+    view = roster.remembered()
     folder = tempfile.mkdtemp(prefix="switchboard-")
     try:
         Path(folder, MODEL).write_text(json.dumps(groups), encoding="utf-8")
+        agents = roster.saved(roster.entries(found, current))
+        Path(folder, AGENTS).write_text(json.dumps(agents), encoding="utf-8")
+        roster.keep(folder, view, current)
+        at = cursor(groups, current) if view == roster.TREE else None
         result = subprocess.run(
-            ["fzf", *fzf_args(folder, cursor(groups, current))],
-            input="".join(f"{line}\n" for line in lines(groups)),
+            ["fzf", *fzf_args(folder, at)],
+            input=rows(folder),
             stdout=subprocess.PIPE,
             encoding="utf-8",
             errors="replace",
@@ -149,6 +155,7 @@ def list_args(
     theirs."""
     hint, search_hint = hints
     fold = shlex.join([*command(), "__fold0" if read0 else "__fold", folder])
+    view = shlex.join([*command(), "__view0" if read0 else "__view", folder])
     out = shlex.quote(back(hint, held))
     args = [
         "--ansi",
@@ -170,6 +177,8 @@ def list_args(
         *([f"--header={_hints(hint)}"] if hint else []),
         "--bind",
         f"tab:transform:{fold} {{3}}",
+        "--bind",
+        f"[,]:transform:{view}",
     ]
     if at:
         args += ["--bind", f"load:pos({at})+unbind(load)"]
@@ -230,15 +239,34 @@ def lines(groups: Sequence[Group], folded: Iterable[int] = ()) -> Iterator[str]:
             yield from group["rows"]
 
 
-def cursor(groups: Sequence[Group], session: str) -> int | None:
+def cursor(groups: Sequence[Group], session: str, folded: Iterable[int] = ()) -> int | None:
     """The position of `session`'s worktree line, counting from 1."""
-    found = (n for n, line in enumerate(lines(groups), 1) if line.partition("\t")[0] == session)
+    shown = enumerate(lines(groups, folded), 1)
+    found = (n for n, line in shown if line.partition("\t")[0] == session)
     return next(found, None) if session else None
 
 
 def rows(folder: str) -> str:
+    """The list in `folder`, in its view."""
+    from switchboard import roster
+
+    if roster.drawn(folder)[0] == roster.AGENTS:
+        found = roster.loaded(json.loads(Path(folder, AGENTS).read_text(encoding="utf-8")))
+        return "".join(f"{line}\n" for line in roster.lines(found))
     groups, folded = cached(folder)
     return "".join(f"{line}\n" for line in lines(groups, folded))
+
+
+def view(folder: str) -> str:
+    """Switches the picker's view, and gives the fzf actions that reload it with the cursor on the
+    agent view's top row, or the tree's current session."""
+    from switchboard import roster
+
+    shown = roster.flip(folder)
+    groups, folded = cached(folder)
+    at = cursor(groups, roster.drawn(folder)[1], folded) if shown == roster.TREE else None
+    reload = f"reload:{shlex.join([*command(), '__rows', folder])}"
+    return f"pos({at or 1})+{reload}"
 
 
 def fold(folder: str, group: str, read0: bool = False) -> str:

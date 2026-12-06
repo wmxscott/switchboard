@@ -26,7 +26,7 @@ KEYS = "j:down,k:up,q:abort"
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, SUBTEXT, OVERLAY = "38;2;202;211;245", "38;2;165;173;203", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
-HINTS = "j/k move · / search · tab fold · ↵ switch · q/esc close"
+HINTS = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINTS = "↑/↓ move · tab fold · ↵ switch · esc back"
 
 
@@ -252,14 +252,52 @@ def test_keys(picking):
     keys = bindings(args)
     assert args[args.index(KEYS) - 1] == "--bind"
     assert keys["/"] == (
-        f"show-input+clear-query+unbind(j,k,/,q)+change-header:{header(SEARCH_HINTS)}"
+        f"show-input+clear-query+unbind(j,k,/,q,[,])+change-header:{header(SEARCH_HINTS)}"
     )
     assert keys["enter"] == "transform:[ -n {1} ] && echo accept"
     assert keys["load"] == "pos(5)+unbind(load)"
     command = shlex.split(keys["tab"].removeprefix("transform:"))
     assert command[:4] == [sys.executable, "-m", "switchboard", "__fold"]
     assert command[5] == "{3}"
+    command = shlex.split(keys["[,]"].removeprefix("transform:"))
+    assert command[:4] == [sys.executable, "-m", "switchboard", "__view"]
+    assert len(command) == 5
     assert fields(call["stdin"].splitlines()) == RENDERED
+
+
+AGENT_LINES = [
+    ("w/main", "%1", "agent", f"{HERE} {FILL} w/main · claude    needs you"),
+    ("gadget", "%3", "agent", f"  {FILL} gadget · claude    done"),
+    ("w/feat/x", "%1", "agent", f"  {FILL} w/feat/x · claude  working"),
+    ("scratch", "%9", "agent", f"  {DOT} scratch · claude   idle"),
+    ("w/main", "%2", "agent", f"{HERE} {DOT} w/main · teammate  idle"),
+]
+
+
+def test_the_picker_opens_in_the_remembered_agent_view_on_its_top_row(picking):
+    stubs = picking
+    stubs.tmux.answer("show-options -gqv @switchboard-view", stdout="agents\n")
+    stubs.fzf.reply(code=130)
+    assert cli.main([]) == 130
+    call = picked(stubs)
+    assert fields(call["stdin"].splitlines()) == AGENT_LINES
+    assert "load" not in bindings(call["args"])
+
+
+def test_the_picker_opens_in_the_tree_without_a_remembered_view(picking):
+    stubs = picking
+    stubs.fzf.reply(code=130)
+    assert cli.main([]) == 130
+    assert ["show-options", "-gqv", "@switchboard-view"] in stubs.tmux.calls()
+    assert fields(picked(stubs)["stdin"].splitlines()) == RENDERED
+
+
+def test_enter_on_an_agent_line_lands_on_its_pane(picking):
+    stubs = picking
+    stubs.tmux.answer("show-options -gqv @switchboard-view", stdout="agents\n")
+    stubs.fzf.reply("gadget\t%3\tagent\tdone\n")
+    assert cli.main([]) == 0
+    assert switches(stubs) == [["switch-client", "-c", CLIENT, "-t", "%3"]]
 
 
 def test_the_theme_is_found_once_and_passed_to_fzf(picking, monkeypatch):
@@ -288,7 +326,7 @@ def test_no_cursor_binding_without_the_current_session(picking):
 @pytest.mark.parametrize(
     ("state", "out"),
     [
-        ("enabled", f"search()+hide-input+rebind(j,k,/,q)+change-header:{header(HINTS)}"),
+        ("enabled", f"search()+hide-input+rebind(j,k,/,q,[,])+change-header:{header(HINTS)}"),
         ("hidden", "abort\n"),
     ],
 )
@@ -301,8 +339,8 @@ def test_esc_leaves_a_search_else_closes(monkeypatch, state, out):
 def test_empty_hints_leave_no_header_rows():
     args = picker.list_args("/f", None, KEYS, ("", ""), "abort")
     assert not [arg for arg in args if arg.startswith("--header") or "change-header" in arg]
-    assert bindings(args)["/"] == "show-input+clear-query+unbind(j,k,/,q)"
-    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q)"
+    assert bindings(args)["/"] == "show-input+clear-query+unbind(j,k,/,q,[,])"
+    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q,[,])"
 
 
 def test_slash_clears_the_query_once_the_input_shows():
@@ -479,6 +517,44 @@ def test_tab_folds_and_keeps_the_cursor_on_the_header(cache):
         *RENDERED[:10],
         ("", "", "2", f"{SHUT} other"),
     ]
+
+
+@pytest.fixture
+def views(cache, stubs, monkeypatch):
+    """The cache with the agent view's entries, drawn in the tree for `w/main`."""
+    from switchboard import roster
+
+    entries = roster.entries(fixture(), "w/main")
+    (Path(cache) / picker.AGENTS).write_text(json.dumps(roster.saved(entries)))
+    roster.keep(cache, "tree", "w/main")
+    return cache
+
+
+def test_brackets_switch_to_the_agent_view_on_its_top_row_and_back(views, stubs):
+    rows = f"reload:{shlex.join([sys.executable, '-m', 'switchboard', '__rows', views])}"
+    assert picker.view(views) == f"pos(1)+{rows}"
+    assert fields(picker.rows(views).splitlines()) == AGENT_LINES
+    assert stubs.tmux.calls()[0][:5] == ["set-option", "-g", "@switchboard-view", "agents", ";"]
+    assert picker.view(views) == f"pos(5)+{rows}"
+    assert fields(picker.rows(views).splitlines()) == RENDERED
+
+
+def test_back_in_the_tree_the_cursor_finds_the_current_session_past_folds(views, stubs):
+    picker.fold(views, "0")
+    picker.view(views)
+    assert picker.view(views).startswith("pos(3)+reload:")
+
+
+def test_tab_in_the_agent_view_folds_nothing(views, stubs):
+    picker.view(views)
+    assert picker.fold(views, "agent") == ""
+
+
+def test_the_view_binding_runs_through_the_hidden_commands(views, stubs):
+    key = bindings(picker.fzf_args(views, None))["[,]"].removeprefix("transform:")
+    position, _, reload = sh(key).strip().partition("+reload:")
+    assert position == "pos(1)"
+    assert fields(sh(reload).splitlines()) == AGENT_LINES
 
 
 def test_tab_while_searching_reloads_without_moving_the_cursor(cache, monkeypatch):

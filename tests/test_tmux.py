@@ -123,3 +123,36 @@ def test_a_slow_command_gives_none(monkeypatch):
     assert run.output(sys.executable, "-c", "import time; time.sleep(5)") is None
     assert run.output("/nonexistent/command") is None
     assert run.output(sys.executable, "-c", "print('ok')") == "ok\n"
+
+
+def timed(pane: str, turn: str = "idle", *pending, at=0, card_at=0, role="lead", session="s"):
+    return Pane(session, 1, pane, "claude", role, turn, pending, at, card_at=card_at)
+
+
+def test_ranked_by_state_then_the_longest_waiting():
+    agents = [
+        timed("%1", "idle", at=5),
+        timed("%2", "working", at=9),
+        timed("%3", "done", card_at=30, at=1),
+        timed("%4", "working", "k", card_at=20),
+        timed("%5", "idle", "k", card_at=10),
+        timed("%6", "done", card_at=25, at=99),
+        timed("%7", "working", at=3),
+        timed("%8", "idle", at=1),
+    ]
+    want = ["%5", "%4", "%6", "%3", "%7", "%2", "%8", "%1"]
+    for order in itertools.permutations(agents[:5]):
+        assert [a.id for a in tmux.ranked(order)] == [i for i in want if i in "%1%2%3%4%5"]
+    assert [a.id for a in tmux.ranked(agents)] == want
+
+
+def test_ranked_ties_go_lead_first_then_by_session_window_and_pane():
+    agents = [
+        timed("%1", "working", role="teammate", session="a"),
+        Pane("b", 2, "%2", "claude", "lead", "working", index=0),
+        Pane("b", 1, "%3", "claude", "lead", "working", index=1),
+        Pane("B", 1, "%4", "claude", "lead", "working", index=0),
+        Pane("b", 1, "%5", "claude", "lead", "working", index=0),
+    ]
+    for order in itertools.permutations(agents):
+        assert [a.id for a in tmux.ranked(order)] == ["%4", "%5", "%3", "%2", "%1"]

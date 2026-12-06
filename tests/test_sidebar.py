@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from switchboard import attention, cards, cli, model, picker, sidebar
+from switchboard import attention, cards, cli, model, picker, roster, sidebar
 from switchboard.git import Status, Worktree
 from switchboard.model import Model, Repo, Row
 from switchboard.projects import Label
@@ -29,7 +29,11 @@ SELF = [sys.executable, "-m", "switchboard"]
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, OVERLAY = "38;2;202;211;245", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
-BACK = "search()+hide-input+rebind(j,k,g,G,/,q)"
+BACK = "search()+hide-input+rebind(j,k,g,G,/,q,[,])"
+VIEWING = [
+    *("display-message", "-p", "-t", PANE, "#{window_id}\t#{@switchboard-view}", ";"),
+    *("list-clients", "-F", "#{client_name}\t#{window_id}"),
+]
 
 
 @pytest.fixture(autouse=True)
@@ -255,7 +259,7 @@ def test_keys_and_look(inside):
     assert not [arg for arg in args if arg.startswith(("--preview", "--color"))]
     keys = bindings(args)
     assert args[args.index(sidebar.KEYS) - 1] == "--bind"
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q)"
+    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
     assert shlex.split(keys["start"].removeprefix("execute-silent:")) == [*SELF, "__listen"]
     enter = shlex.split(keys["enter,double-click"].removeprefix("transform:"))
     assert enter == [*SELF, "__switch", "{1}", "{2}"]
@@ -321,14 +325,14 @@ def test_g_and_shift_g_jump_to_either_end_and_a_search_types_them():
     when there are no cards."""
     assert {"g:first", "G:last"} <= set(sidebar.KEYS.split(","))
     keys = bindings(sidebar.fzf_args("/f"))
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q)"
+    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
     assert sh(keys["esc"].removeprefix("transform:"), FZF_INPUT_STATE="enabled") == BACK
 
 
 def test_the_pickers_search_still_holds_only_its_own_keys():
     keys = bindings(picker.fzf_args("/f", None))
-    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,/,q)+")
-    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q)"
+    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,/,q,[,])+")
+    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q,[,])"
 
 
 def test_with_no_cards_the_sidebar_is_the_list_alone(inside, monkeypatch):
@@ -507,7 +511,10 @@ def test_fzf_gets_an_api_key_the_folder_and_the_theme_it_starts_in(inside, monke
     assert found["env"]["SWITCHBOARD_SIDEBAR_THEME"] == "light"
     assert re.fullmatch("[0-9a-f]{32}", found["env"]["FZF_API_KEY"])
     assert found["cache"] == sorted(
-        [sidebar.CARDS, picker.FOLDED, picker.MODEL, sidebar.SHOWN, sidebar.NEXT, sidebar.MOVES]
+        [
+            *(sidebar.CARDS, picker.FOLDED, picker.MODEL, sidebar.SHOWN, sidebar.NEXT),
+            *(sidebar.MOVES, roster.VIEW, sidebar.VIEWERS),
+        ]
     )
     assert esc("38;2;210;15;57", FILL) in found["stdin"]
 
@@ -578,7 +585,7 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
         W_MAIN,
     ]
     assert json.loads((folder / picker.FOLDED).read_text()) == [2]
-    assert stubs.tmux.calls() == [["display-message", "-p", "-t", PANE, "#{session_name}"]]
+    assert stubs.tmux.calls() == [["display-message", "-p", "-t", PANE, "#{session_name}"], VIEWING]
 
 
 def test_redraw_runs_through_its_hidden_command(stubs, monkeypatch, tmp_path):
@@ -764,6 +771,121 @@ def test_a_row_gone_gives_the_cursor_the_next_row_else_the_one_before():
     old = [("head", "r"), X, Y, ("head", "s"), ("row", "z")]
     assert sidebar.steady(old, [("head", "r"), X, ("head", "s"), ("row", "z")])[2] == 2
     assert sidebar.steady(old, [("head", "r"), X])[2:] == [1, 1, 1]
+
+
+def viewing(stubs, view: str = "agents", *clients: tuple[str, str]) -> None:
+    """The shared view, and each client with the window it views, the sidebar's being `@1`."""
+    lines = [f"@1\t{view}", *(f"{client}\t{window}" for client, window in clients)]
+    stubs.tmux.answer(" ".join(VIEWING), stdout="".join(f"{line}\n" for line in lines))
+
+
+AGENT_ITEMS = [
+    ("w/main", "%1", "agent", "▲ w/main · claude\n  needs you"),
+    ("gadget", "%3", "agent", "✓ gadget · claude\n  done"),
+    ("w/feat/x", "%1", "agent", f"{FILL} w/feat/x · claude\n  working"),
+    ("scratch", "%9", "agent", f"{DOT} scratch · claude\n  idle"),
+    ("w/main", "%2", "agent", f"{DOT} w/main · teammate\n  idle"),
+]
+
+
+def test_the_agent_view_ranks_every_agent_with_no_cards(folder, monkeypatch, stubs):
+    viewing(stubs)
+    shown, at = poked(monkeypatch, folder, fixture(), 1)
+    assert (shown, at) == (AGENT_ITEMS, 1)
+
+
+def test_the_agent_view_marks_the_sidebars_own_session(stubs, monkeypatch, sized, tmp_path):
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    viewing(stubs)
+    shown, _ = poked(monkeypatch, str(tmp_path), fixture(), 1)
+    assert shown[0] == ("w/main", "%1", "agent", f"▲ {HERE} w/main · claude\n  needs you")
+
+
+def test_with_no_agents_the_agent_view_says_so(folder, monkeypatch, stubs):
+    viewing(stubs)
+    shown, _ = poked(monkeypatch, folder, Model(), 1)
+    assert shown == [("", "", "none", "no agents")]
+
+
+def test_brackets_switch_views_with_the_cursor_on_the_top_agent_or_the_current_session(
+    folder, monkeypatch, stubs
+):
+    shown, _ = poked(monkeypatch, folder, sessions(*TWO), 1)
+    assert shown[1][:2] == ("a", "%1")
+    key = bindings(sidebar.fzf_args(folder))["[,]"].removeprefix("transform:")
+    assert shlex.split(key)[-2:] == ["__view0", folder]
+    reload = sh(key, SWITCHBOARD_SIDEBAR=folder, TMUX_PANE=PANE).strip()
+    assert reload == f"reload:{shlex.join([*SELF, '__rows0', folder])}"
+    assert stubs.tmux.calls()[-1][:5] == ["set-option", "-g", "@switchboard-view", "agents", ";"]
+    shown = fields(items(sh(reload.removeprefix("reload:"), FZF_POS="5")))
+    assert [item[:3] for item in shown] == [("b", "%2", "agent"), ("a", "%1", "agent")]
+    assert moved(folder, 5, len(shown)) == 1
+    sidebar.view(folder)
+    monkeypatch.setenv("FZF_POS", "2")
+    shown = fields(items(sidebar.rows(folder)))
+    assert shown[moved(folder, 2, len(shown)) - 1][:2] == ("a", "%1")
+
+
+def test_a_redraw_follows_the_shared_view(folder, monkeypatch, stubs):
+    poked(monkeypatch, folder, sessions(*TWO), 4)
+    viewing(stubs)
+    shown, at = poked(monkeypatch, folder, sessions(*TWO), 4)
+    assert ([item[1] for item in shown], at) == (["%2", "%1"], 1)
+    viewing(stubs, "tree")
+    shown, at = poked(monkeypatch, folder, sessions(*TWO), 2)
+    assert shown[at - 1][:2] == ("a", "%1")
+
+
+def test_in_the_agent_view_the_cursor_keeps_its_agent_as_the_ranks_change(
+    folder, monkeypatch, stubs
+):
+    viewing(stubs, "agents", ("/dev/ttys1", "@1"))
+    shown, _ = poked(monkeypatch, folder, sessions(*TWO), 1)
+    assert [item[1] for item in shown] == ["%2", "%1"]
+    shown, at = poked(monkeypatch, folder, sessions(*GROWN), 2)
+    assert [item[1] for item in shown] == ["%3", "%2", "%1", "%5"]
+    assert shown[at - 1][:2] == ("a", "%1")
+
+
+def test_an_agent_gone_gives_the_cursor_the_next_agent_else_the_top():
+    old = [("agent", "%1"), ("agent", "%2"), ("agent", "%3")]
+    assert sidebar.steady(old, [("agent", "%1"), ("agent", "%3")]) == [0, 1, 1]
+    assert sidebar.steady(old, [("none",)]) == [0, 0, 0]
+
+
+@pytest.mark.parametrize(("view", "lands"), [("agents", 1), ("tree", 2)])
+def test_a_client_arriving_sends_the_agent_views_cursor_to_the_top(
+    folder, monkeypatch, stubs, view, lands
+):
+    viewing(stubs, view, ("/dev/ttys1", "@1"), ("/dev/ttys2", "@2"))
+    poked(monkeypatch, folder, sessions(*TWO), 1)
+    poked(monkeypatch, folder, sessions(*TWO), 2)
+    viewing(stubs, view, ("/dev/ttys1", "@1"), ("/dev/ttys2", "@1"))
+    _, at = poked(monkeypatch, folder, sessions(*TWO), 2)
+    assert at == lands
+    _, at = poked(monkeypatch, folder, sessions(*TWO), 2)
+    assert at == 2
+
+
+def test_a_client_leaving_moves_nothing(folder, monkeypatch, stubs):
+    viewing(stubs, "agents", ("/dev/ttys1", "@1"), ("/dev/ttys2", "@1"))
+    poked(monkeypatch, folder, sessions(*TWO), 1)
+    viewing(stubs, "agents", ("/dev/ttys1", "@1"))
+    _, at = poked(monkeypatch, folder, sessions(*TWO), 2)
+    assert at == 2
+
+
+def test_a_sidebar_opened_in_the_agent_view_starts_on_the_top_row(inside, tmp_path):
+    viewing(inside)
+    seen = tmp_path / "seen.txt"
+    (tmp_path / "bin" / "fzf").write_text(LANDS.format(python=sys.executable, seen=str(seen)))
+    assert cli.main(["sidebar"]) == 130
+    assert seen.read_text() == "pos(1)\n"
+
+
+def test_tab_on_an_agent_folds_nothing(folder):
+    assert picker.fold(folder, "agent", read0=True) == ""
 
 
 class Listener:

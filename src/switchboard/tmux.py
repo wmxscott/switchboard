@@ -98,6 +98,12 @@ def most_urgent(agents: Iterable[Pane]) -> Pane | None:
     return min(agents, key=_urgency, default=None)
 
 
+def ranked(agents: Iterable[Pane]) -> list[Pane]:
+    """The agent view's order: by state, then the one waiting longest, then a lead before a
+    teammate, then session, window and pane."""
+    return sorted(agents, key=_rank)
+
+
 def agents_by_session(panes: Iterable[Pane]) -> dict[str, tuple[Pane, ...]]:
     found: dict[str, list[Pane]] = defaultdict(list)
     for pane in panes:
@@ -109,6 +115,14 @@ def agents_by_session(panes: Iterable[Pane]) -> dict[str, tuple[Pane, ...]]:
 def _urgency(agent: Pane) -> tuple[int, bool, int, int]:
     rank = panestate.URGENCY.index(agent.state)
     return rank, agent.role == panestate.TEAMMATE, agent.window, agent.index
+
+
+def _rank(agent: Pane) -> tuple[int, int, bool, str, str, int, int]:
+    state = agent.state
+    since = agent.card_at if state in (panestate.NEEDS, panestate.DONE) else agent.at
+    rank = panestate.URGENCY.index(state)
+    teammate = agent.role == panestate.TEAMMATE
+    return rank, since, teammate, agent.session.casefold(), agent.session, agent.window, agent.index
 
 
 def _query(command: str, fields: Iterable[str], *flags: str) -> str:

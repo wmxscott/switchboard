@@ -34,21 +34,21 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from switchboard import cards, picker, run, theme, tmux
+from switchboard import cards, picker, roster, run, theme, tmux
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
 RESTART = 75
 STEP = f"[ {{3}} = {cards.GAP} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
-HELD = "j,k,g,G,/,q"
+HELD = "j,k,g,G,/,q,[,]"
 HOST = "127.0.0.1"
 TIMEOUT = 0.2
 COLUMNS = 32
 STARTING = "starting"
 LAYOUT = "@switchboard-layout"
 CARDS = "cards.json"
-SHOWN, NEXT, MOVES = "shown.json", "next.json", "moves"
+SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
 # Once a list lands, it's the one fzf shows, and the cursor, which fzf left on its row, goes to that
 # row's item in it. A search's rows aren't ours to know.
 LAND = (
@@ -56,7 +56,8 @@ LAND = (
     '{ [ "$FZF_INPUT_STATE" = enabled ] && [ -n "$FZF_QUERY" ] || '
     f"""awk -v n="$FZF_POS" 'NR == n' "$d/{MOVES}"; }}"""
 )
-HEAD, ROW, CARD, MORE = "head", "row", "card", "more"
+HEAD, ROW, CARD, MORE, TOP = "head", "row", "card", "more", "top"
+AGENT, NONE = roster.AGENT, roster.NONE
 LISTED = (HEAD, ROW)
 EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
 STYLES = re.compile(r"\x1b\[[0-9;]*m")
@@ -216,13 +217,23 @@ def redraw(folder: str) -> str:
     return rows(folder)
 
 
+def view(folder: str) -> str:
+    """Switches the sidebar's view, and reloads it: the cursor goes as `_aim` sends it."""
+    roster.flip(folder)
+    return f"reload:{shlex.join([*picker.command(), '__rows0', folder])}"
+
+
 def rows(folder: str) -> str:
-    """The list cached in `folder`, then any cards, fitted to fzf's rows and columns."""
+    """The list cached in `folder` in its view: the tree then any cards, or the agents, fitted to
+    fzf's rows and columns."""
     groups, folded = picker.cached(folder)
     height, columns = _size()
-    listed = [_placed(line, columns - EDGE) for line in picker.lines(groups, folded)]
-    stack = cards.stack(_cards(folder), height - len(listed), columns - EDGE)
-    shown = [*listed, *stack]
+    found, agents = _saved(folder)
+    if roster.drawn(folder)[0] == roster.AGENTS:
+        shown = roster.items(agents, columns - EDGE)
+    else:
+        listed = [_placed(line, columns - EDGE) for line in picker.lines(groups, folded)]
+        shown = [*listed, *cards.stack(found, height - len(listed), columns - EDGE)]
     _aim(folder, [_key(item, groups) for item in shown])
     return "".join(f"{item}\0" for item in shown)
 
@@ -242,8 +253,13 @@ Key = tuple[str, ...]
 
 
 def _key(item: str, groups: Sequence[picker.Group]) -> Key:
-    """Who an item is across redraws: a row's session, a header's repo, or a card's agent."""
+    """Who an item is across redraws: a row's session, a header's repo, or a card's or an agent
+    item's agent."""
     session, pane, group = item.split("\t", 3)[:3]
+    if group == AGENT:
+        return (AGENT, pane)
+    if group == NONE:
+        return (NONE,)
     if group.isdecimal():
         return (ROW, session) if session else (HEAD, groups[int(group)]["title"])
     if group == cards.GAP:
@@ -253,11 +269,14 @@ def _key(item: str, groups: Sequence[picker.Group]) -> Key:
 
 def _aim(folder: str, new: list[Key]) -> None:
     """Leaves `new` for the load binding, with where in it each row's item of the list fzf shows
-    goes."""
+    goes. A list in the other view than fzf's sends every row to the agent view's top, or the
+    tree's current session."""
     try:
         old = [tuple(key) for key in json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))]
     except (OSError, ValueError):
         old = []
+    if old and _agents(old) != _agents(new):
+        old = [(TOP,) if _agents(new) else (ROW, roster.drawn(folder)[1])] * len(old)
     moves = [f"pos({n + 1})" for n in steady(old, new)]
     at = _cursor()
     if 0 < len(new) < at <= len(old):
@@ -267,12 +286,17 @@ def _aim(folder: str, new: list[Key]) -> None:
     Path(folder, MOVES).write_text("".join(f"{move}\n" for move in moves), encoding="utf-8")
 
 
+def _agents(keys: Sequence[Key]) -> bool:
+    """Whether `keys` are the agent view's."""
+    return bool(keys) and keys[0][0] in (AGENT, NONE, TOP)
+
+
 def steady(old: Sequence[Key], new: Sequence[Key]) -> list[int]:
     """Where in `new` each of `old`'s items goes, by index: to itself, else to the nearest of its
     kind that's left, after it then before it. A row's or a header's kind is the list, failing
     which it goes to the first row. A card's kind is the cards, failing which it goes to the newest
     card, or the list's last row. `+N more` and the gap go to the first card, or the list's last
-    row."""
+    row. An agent item's kind is the agents, failing which it goes to the top, as `TOP` does."""
     where: dict[Key, int] = {}
     for n, key in enumerate(new):
         where.setdefault(key, n)
@@ -287,6 +311,8 @@ def steady(old: Sequence[Key], new: Sequence[Key]) -> list[int]:
             kinds, last = LISTED, listed[0]
         elif key[0] == CARD:
             kinds, last = (CARD,), stacked[-1]
+        elif key[0] in (AGENT, NONE, TOP):
+            kinds, last = ((AGENT,) if key[0] == AGENT else ()), 0
         else:
             kinds, last = (), stacked[0]
         around = (*old[i + 1 :], *reversed(old[:i]))
@@ -311,14 +337,15 @@ def _size() -> tuple[int, int]:
     return size.lines, size.columns
 
 
-def _cards(folder: str) -> list[cards.Card]:
-    """The cards cached in `folder`, drawn in the theme the list was."""
+def _saved(folder: str) -> tuple[list[cards.Card], list[roster.Entry]]:
+    """The cards and the agent view's entries cached in `folder`, drawn in the theme the list
+    was."""
     try:
         saved = json.loads(Path(folder, CARDS).read_text(encoding="utf-8"))
     except OSError:
-        return []
+        return [], []
     os.environ[theme.PICKED] = saved["theme"]
-    return [cards.Card(**card) for card in saved["cards"]]
+    return [cards.Card(**card) for card in saved["cards"]], roster.loaded(saved.get("agents", []))
 
 
 def poke(endpoints: Iterable[str]) -> None:
@@ -386,5 +413,41 @@ def _draw(folder: str, current: str) -> None:
     Path(folder, picker.FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
     shown = cards.build((agent for row in every for agent in row.agents), current)
-    saved = {"theme": os.environ[theme.PICKED], "cards": [dataclasses.asdict(c) for c in shown]}
+    saved = {
+        "theme": os.environ[theme.PICKED],
+        "cards": [dataclasses.asdict(c) for c in shown],
+        "agents": roster.saved(roster.entries(found, current)),
+    }
     Path(folder, CARDS).write_text(json.dumps(saved), encoding="utf-8")
+    _arrive(folder, current)
+
+
+def _arrive(folder: str, current: str) -> None:
+    """Keeps the shared view, and the clients viewing the sidebar's window. In the agent view, a
+    client come to view it since the last draw sends the cursor to the top row."""
+    pane = os.environ.get("TMUX_PANE", "")
+    fields = f"#{{window_id}}\t#{{{roster.OPTION}}}"
+    found = run.tmux(
+        ("display-message", "-p", "-t", pane, fields),
+        ("list-clients", "-F", "#{client_name}\t#{window_id}"),
+    )
+    if found is None:
+        return
+    first, *clients = found.splitlines() or [""]
+    window, _, value = first.partition("\t")
+    view = roster.chosen(value)
+    viewers = sorted(name for name, _, at in (c.partition("\t") for c in clients) if at == window)
+    try:
+        before = json.loads(Path(folder, VIEWERS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        before = None
+    roster.keep(folder, view, current)
+    Path(folder, VIEWERS).write_text(json.dumps(viewers), encoding="utf-8")
+    if view != roster.AGENTS or before is None or not set(viewers) - set(before):
+        return
+    try:
+        old = json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if _agents([tuple(key) for key in old]):
+        Path(folder, SHOWN).write_text(json.dumps([(TOP,)] * len(old)), encoding="utf-8")

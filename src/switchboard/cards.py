@@ -34,7 +34,7 @@ def build(agents: Iterable[Pane], own: str) -> list[Card]:
     """The cards for `agents` outside the `own` session, oldest first: one for each agent that
     needs the user, and each lead that's done."""
     found = [
-        Card(a.session, a.id, a.state, len(a.pending), label(a), _why(a), a.card_at)
+        Card(a.session, a.id, a.state, len(a.pending), label(a), why(a), a.card_at)
         for a in agents
         if a.is_agent and a.session != own and _shown(a)
     ]
@@ -67,9 +67,13 @@ def _shown(agent: Pane) -> bool:
     return agent.state == ps.NEEDS or (agent.state == ps.DONE and agent.role != ps.TEAMMATE)
 
 
-def _why(agent: Pane) -> str:
-    if agent.state == ps.DONE:
-        return f"done: {agent.task}" if agent.task else "done"
+def why(agent: Pane) -> str:
+    """Why `agent` needs the user, what it finished, or what it's working on."""
+    state = agent.state
+    if state in (ps.DONE, ps.WORKING):
+        return f"{state}: {agent.task}" if agent.task else state
+    if state == ps.IDLE:
+        return ps.IDLE
     reasons = [reason for key, reason in agent.reasons if key in agent.pending]
     return (reasons[-1] if reasons else "") or "needs you"
 
@@ -77,11 +81,11 @@ def _why(agent: Pane) -> str:
 def _card(card: Card, width: int) -> str:
     mark = MARK[card.state] + superscript(card.count)
     head = [(SGR[card.state], mark), (TEXT, f" {card.session}"), (DIM, f" · {card.label}")]
-    lines = (_cut(head, width), _cut([(DIM, f"  {card.why}")], width))
+    lines = (cut(head, width), cut([(DIM, f"  {card.why}")], width))
     return _item(card.session, card.pane, "", "\n".join(lines))
 
 
-def _cut(parts: Sequence[tuple[str, str]], width: int) -> str:
+def cut(parts: Sequence[tuple[str, str]], width: int) -> str:
     """`parts`, each a style and its text, cut to `width` with `…`."""
     text = "".join(part for _, part in parts)
     shown = text if len(text) <= width else text[: max(width - 1, 0)] + "…"
