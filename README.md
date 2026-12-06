@@ -40,7 +40,9 @@ The picker draws its icons from a [Nerd Font](https://www.nerdfonts.com): the sk
 
 Git status is read for every worktree at once, with a one-second limit. A slow or broken repo shows no status rather than holding up the list.
 
-The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mode, as in [wkt](https://github.com/wmxscott/wkt)'s picker. It chooses once when it starts: [`SWITCHBOARD_THEME`](#configuration) if it's `light` or `dark`, else theme-monitor's trigger file, else macOS's own setting. fzf's own colours, such as the highlighted line's, come from your fzf settings, as wkt's do.
+The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mode, as in [wkt](https://github.com/wmxscott/wkt)'s picker. It chooses once when it starts: [`SWITCHBOARD_THEME`](#configuration) if it's `light` or `dark`, else theme-monitor's trigger file, else, inside tmux, the light or dark mode your terminal reports to tmux, else macOS's own setting, else light. fzf's own colours, such as the highlighted line's, come from your fzf settings, as wkt's do.
+
+[The sidebar](#the-sidebar) chooses again at every redraw, so it follows a change of mode. When the theme it finds isn't the one its fzf started in, it starts fzf again in place, in the same pane, keeping its folded repos and the row or card the cursor was on, so that fzf's own colours, and any your fzf settings pick by mode, follow too. A search in progress is cleared. With the theme hooks in [tmux setup](#tmux-setup), a change of mode redraws it at once.
 
 ### Keys
 
@@ -84,7 +86,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **A folded repo** shows the dot of its most urgent state after its name, so a fold never hides a session that needs you. An open repo's header has no dot.
 - **The keys** are the picker's: `j`/`k`, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g` and `G` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
-- **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card.
+- **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card.
 
 Each sidebar's fzf listens on a local port, which it records with a random key in its pane's `@switchboard-sidebar` option. That option is also how `prefix b` finds the window's sidebar. A pane it has just opened holds `starting` until fzf records its port, and keeps the window's layout from before it in `@switchboard-layout`. If you split or close a pane while the sidebar is open, that layout no longer fits, and closing the sidebar leaves the widths as they are.
 
@@ -245,6 +247,8 @@ bind b run-shell "switchboard sidebar --toggle #{pane_id}"
 set-hook -g client-session-changed 'run-shell -b "switchboard seen #{q:session_name}"'
 set-hook -g session-created 'run-shell -b "switchboard refresh"'
 set-hook -g session-closed 'run-shell -b "switchboard refresh"'
+set-hook -g client-light-theme 'run-shell -b "switchboard refresh"'
+set-hook -g client-dark-theme 'run-shell -b "switchboard refresh"'
 run-shell -b "switchboard refresh"
 set -g status-right "#{E:@attention}"
 set -g status-right-length 80
@@ -254,6 +258,7 @@ set -g status-right-length 80
 - **`prefix b`** opens or closes [the sidebar](#the-sidebar).
 - **`client-session-changed`** runs `switchboard seen` for the session you've switched to, which marks its done agents seen. `#{q:…}` quotes the name for the shell, so names with spaces, quotes or `$` are safe.
 - **`session-created` and `session-closed`** refresh when a session comes or goes, so open sidebars add or drop it, and no status bar keeps naming a closed session. Without them, that waits for the next state change.
+- **`client-light-theme` and `client-dark-theme`** refresh when your terminal tells tmux it has switched between light and dark mode, so open sidebars [follow it](#the-picker). Not every terminal tells tmux. Without them, or when yours doesn't, a sidebar follows at its next redraw.
 - **`switchboard refresh`** fills the status bar when the config loads. After that, every change refreshes it.
 - **`#{E:@attention}`** shows the segment. switchboard sets `@attention` on each session, as a format with tmux's theme colours, which `E:` expands. To keep an existing `status-right`, add `#{E:@attention}` to it rather than replacing it.
 - **`status-right-length`** defaults to 40, which cuts the list short. The segment needs about 60, plus whatever else is on the right.
@@ -428,7 +433,7 @@ cp ~/.config/herdr/plugins/config/herdr-projects/projects.toml ~/.config/switchb
 
 | Variable | |
 |---|---|
-| `SWITCHBOARD_THEME` | The picker's colours: `light`, `dark` or `auto`. `auto`, the default, follows [theme-monitor](https://github.com/wmxscott/theme-monitor)'s trigger file, `$XDG_DATA_HOME/theme-monitor/theme-change.trigger`, else macOS's setting, else light |
+| `SWITCHBOARD_THEME` | The picker's colours: `light`, `dark` or `auto`. `auto`, the default, follows [theme-monitor](https://github.com/wmxscott/theme-monitor)'s trigger file, `$XDG_DATA_HOME/theme-monitor/theme-change.trigger`, else, inside tmux, the mode your terminal reports to tmux (`#{client_theme}`), else macOS's setting, else light. switchboard never sets it itself, so a value you see is one you set |
 | `SWITCHBOARD_SOUND` | The alert's sound file. Empty turns the sound off. By default, macOS's Glass sound. The hook plays it, so set it where Claude Code will see it, such as your shell profile |
 | `XDG_CONFIG_HOME` | Where the [config file](#project-labels) is looked for, instead of `~/.config` |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its team configs, which tell a teammate's pane from its lead's. By default, `~/.claude` |

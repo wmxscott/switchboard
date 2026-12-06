@@ -74,7 +74,7 @@ def pick() -> int:
     from switchboard import model
 
     # The preview, which fzf runs, inherits it.
-    os.environ[theme.ENV] = theme.detect()
+    os.environ[theme.PICKED] = theme.detect()
     groups = render(model.load(), current)
     folder = tempfile.mkdtemp(prefix="switchboard-")
     try:

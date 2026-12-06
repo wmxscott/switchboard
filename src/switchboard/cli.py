@@ -22,7 +22,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_picker_reload(argv)
     if argv[:1] == ["__preview"]:
         return cmd_preview(argv[1:])
-    if argv[:1] in (["__listen"], ["__redraw"], ["__switch"], ["__rows0"]):
+    if argv[:1] in (["__listen"], ["__redraw"], ["__restart"], ["__switch"], ["__rows0"]):
         return cmd_sidebar_binding(argv)
     return _main(argv)
 
@@ -147,8 +147,8 @@ def cmd_sidebar(args) -> int:
 
 
 def cmd_sidebar_binding(argv: list[str]) -> int:
-    """The sidebar's own fzf bindings: `__listen`, `__redraw`, `__rows0 <folder>` and
-    `__switch <session> [pane]`."""
+    """The sidebar's own fzf bindings: `__listen`, `__redraw`, `__restart`, `__rows0 <folder>` and
+    `__switch <session> [pane]`. `__redraw` writes the list before anything can end its fzf."""
     import os
 
     from switchboard import sidebar
@@ -157,6 +157,10 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
         sidebar.listen()
     elif argv[0] == "__redraw":
         sys.stdout.write(sidebar.redraw(os.environ.get(sidebar.FOLDER, "")))
+        sys.stdout.flush()
+        sidebar.follow()
+    elif argv[0] == "__restart":
+        return sidebar.restart(os.environ.get(sidebar.FOLDER, ""))
     elif argv[0] == "__rows0":
         sys.stdout.write(sidebar.rows(argv[1]))
     else:

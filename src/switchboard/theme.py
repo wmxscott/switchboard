@@ -1,6 +1,11 @@
 """The picker's colours, as in wkt's picker: Catppuccin Latte in light mode and Macchiato in dark
 mode. `$SWITCHBOARD_THEME` chooses if it's `light` or `dark`, else theme-monitor's trigger file,
-else macOS's own setting, else light."""
+else, inside tmux, the mode tmux's client reports for its terminal, else macOS's own setting, else
+light.
+
+`$SWITCHBOARD_THEME` is only ever the user's. The theme switchboard finds, it passes to its own
+fzf's commands in `$SWITCHBOARD_PICKED_THEME`, which `detect()` never reads, so that a stale one
+can't pin a later picker or sidebar. `run` keeps both of its own variables from tmux."""
 
 from __future__ import annotations
 
@@ -11,6 +16,7 @@ from pathlib import Path
 from switchboard import run
 
 ENV = "SWITCHBOARD_THEME"
+PICKED, LAUNCHED = run.PRIVATE
 THEMES = ("light", "dark")
 TRIGGER = ("theme-monitor", "theme-change.trigger")
 
@@ -50,6 +56,10 @@ def detect() -> str:
         found = ""
     if found in THEMES:
         return found
+    if os.environ.get("TMUX"):
+        told = (run.output("tmux", "display-message", "-p", "#{client_theme}") or "").strip()
+        if told in THEMES:
+            return told
     if sys.platform == "darwin":
         style = run.output("defaults", "read", "-g", "AppleInterfaceStyle") or ""
         return "dark" if style.strip() == "Dark" else "light"
@@ -60,6 +70,6 @@ def sgr(style: str) -> str:
     """The SGR parameters for `style`: a palette colour after any of `bold` and `dim`. Outside the
     picker, which exports its theme, each call detects one."""
     *attrs, colour = style.split()
-    theme = os.environ.get(ENV, "")
+    theme = os.environ.get(PICKED, "")
     rgb = PALETTE[theme if theme in THEMES else detect()][colour]
     return ";".join([*(ATTRS[attr] for attr in attrs), f"38;2;{rgb}"])

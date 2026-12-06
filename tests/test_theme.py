@@ -91,3 +91,63 @@ def test_sgr(monkeypatch, chosen, style, sgr):
 
 def test_both_palettes_have_the_same_colours():
     assert theme.PALETTE["light"].keys() == theme.PALETTE["dark"].keys()
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """tmux's and macOS's answers, by command, or failing when None, with each call kept."""
+    calls = []
+
+    def answer(tmux, defaults):
+        def output(*argv, timeout=None):
+            calls.append(list(argv))
+            return {"tmux": tmux, "defaults": defaults}[argv[0]]
+
+        monkeypatch.setattr(sys, "platform", "darwin")
+        monkeypatch.setattr(theme.run, "output", output)
+        return calls
+
+    return answer
+
+
+TMUX_THEME = ["tmux", "display-message", "-p", "#{client_theme}"]
+MACOS = ["defaults", "read", "-g", "AppleInterfaceStyle"]
+
+
+@pytest.mark.parametrize("told", ["light\n", "dark\n"])
+def test_inside_tmux_without_a_trigger_file_tmux_s_client_decides(monkeypatch, answers, told):
+    calls = answers(told, "Dark\n" if told == "light\n" else None)
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    assert theme.detect() == told.strip()
+    assert calls == [TMUX_THEME]
+
+
+@pytest.mark.parametrize("told", ["", "unknown\n", None])
+def test_a_tmux_client_that_can_t_tell_leaves_it_to_macos(monkeypatch, answers, told):
+    calls = answers(told, "Dark\n")
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    assert theme.detect() == "dark"
+    assert calls == [TMUX_THEME, MACOS]
+
+
+def test_the_trigger_file_beats_tmux(monkeypatch, answers):
+    calls = answers("dark\n", "Dark\n")
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    trigger(os.environ["XDG_DATA_HOME"], "light\n")
+    assert theme.detect() == "light"
+    assert calls == []
+
+
+def test_outside_tmux_tmux_isn_t_asked(answers):
+    calls = answers("dark\n", None)
+    assert theme.detect() == "light"
+    assert calls == [MACOS]
+
+
+def test_the_picked_theme_colours_but_never_decides(monkeypatch, macos):
+    """A stale picked theme, inherited by a later process, can't pin what it finds."""
+    macos(None)
+    trigger(os.environ["XDG_DATA_HOME"], "light\n")
+    monkeypatch.setenv("SWITCHBOARD_PICKED_THEME", "dark")
+    assert theme.detect() == "light"
+    assert theme.sgr("green") == "38;2;166;218;149"
