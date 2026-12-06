@@ -399,6 +399,19 @@ The limits:
 
 Outside tmux, the picker and both sidebar commands exit 1 with a message. Every other command exits 0 and does nothing, and `state` still checks its arguments.
 
+### Used by tmuxkit
+
+[tmuxkit](https://github.com/wmxscott/tmuxkit) calls these commands, where tmux fills in `<pane>` and `<session>`:
+
+- `switchboard`
+- `switchboard sidebar --toggle <pane>`
+- `switchboard sidebar`
+- `switchboard seen <session>`
+- `switchboard refresh`
+- `switchboard --version`
+
+They change only in a major version of switchboard. CI runs `tmuxkit selftest` against every change, with this checkout's `switchboard` first on `PATH`.
+
 ## Project labels
 
 Repo headers can carry an icon and a label from switchboard's config file. The file is optional: without it, or if it can't be read, headers show the repo's folder name. switchboard reads it from:

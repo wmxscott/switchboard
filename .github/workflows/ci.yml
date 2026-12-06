@@ -35,6 +35,34 @@ jobs:
           uv run switchboard seen
           uv run switchboard refresh
 
+  tmuxkit-selftest:
+    name: tmuxkit selftest
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install tmux and fzf
+        run: |
+          brew install tmux fzf
+          tmux -V
+          fzf --version
+      - name: Install this checkout's switchboard, and tmuxkit from main
+        run: |
+          uv tool install .
+          uv tool install git+https://github.com/wmxscott/tmuxkit@main
+          uv tool dir --bin >> "$GITHUB_PATH"
+      - name: Selftest
+        run: |
+          test "$(command -v switchboard)" = "$(uv tool dir --bin)/switchboard"
+          switchboard --version
+          tmuxkit --version
+          tmuxkit selftest | tee selftest.out
+          # selftest skips a piece it can't find, and everything on a tmux older than 3.8.
+          grep -q '^ok   switchboard seen <session>' selftest.out
+
   secrets:
     runs-on: ubuntu-latest
     steps:
