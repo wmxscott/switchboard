@@ -170,15 +170,20 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
 
 
 def cmd_preview(args: list[str]) -> int:
-    """The picker's preview, `__preview <session> [pane]`, sized by fzf's `$FZF_PREVIEW_LINES`."""
+    """The picker's preview, `__preview <session> [pane [folder fold]]`, sized by fzf's
+    `$FZF_PREVIEW_LINES`. The picker's folder and the line's fold give its group, and a header's
+    preview."""
     import os
 
-    from switchboard import preview
+    from switchboard import picker, preview
 
     lines = os.environ.get("FZF_PREVIEW_LINES", "")
     height = int(lines) if lines.isdecimal() else preview.HEIGHT
-    session, pane = [*args, "", ""][:2]
-    sys.stdout.write(preview.show(session, height, pane))
+    session, pane, folder, fold = [*args, "", "", "", ""][:4]
+    if not session:
+        sys.stdout.write(preview.header(folder, fold, height))
+        return 0
+    sys.stdout.write(preview.show(session, height, pane, picker.group_of(folder, fold)))
     return 0
 
 

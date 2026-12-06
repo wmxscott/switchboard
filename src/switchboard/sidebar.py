@@ -25,7 +25,6 @@ import contextlib
 import dataclasses
 import json
 import os
-import re
 import shlex
 import shutil
 import socket
@@ -39,7 +38,7 @@ from switchboard import cards, picker, run, theme, tmux
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
 RESTART = 75
-STEP = f"[ {{3}} = {cards.GAP} ] && echo"
+STEP = f"[ {{3}} = {cards.GAP} -o {{3}} = {picker.RULE} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
 HELD = "j,k,g,G,/,q"
 HOST = "127.0.0.1"
@@ -57,9 +56,8 @@ LAND = (
     f"""awk -v n="$FZF_POS" 'NR == n' "$d/{MOVES}"; }}"""
 )
 HEAD, ROW, CARD, MORE = "head", "row", "card", "more"
-LISTED = (HEAD, ROW)
+LISTED = (HEAD, ROW, picker.RULE)
 EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
-STYLES = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def show() -> int:
@@ -229,13 +227,16 @@ def rows(folder: str) -> str:
 
 def _placed(line: str, width: int) -> str:
     """A compact line, with any dot it has in the last but one of fzf's `width` columns, so that a
-    blank column keeps it off the highlight's edge. Short of room, it stays where it is."""
+    blank column keeps it off the highlight's edge, and any rule reaching it. Short of room, the
+    dot stays where it is."""
     session, pane, group, display = line.split("\t", 3)
     text, apart, dot = display.partition(picker.APART)
     if not apart:
         return line
-    space = " " * (width - 1 - len(STYLES.sub("", text + dot)))
-    return f"{session}\t{pane}\t{group}\t{text}{space}{dot}"
+    room = width - 1 - len(picker.plain(text + dot).replace(picker.FILL, ""))
+    if picker.FILL in text:
+        return f"{session}\t{pane}\t{group}\t{picker.fill(text, room)}{dot}"
+    return f"{session}\t{pane}\t{group}\t{text}{' ' * room}{dot}"
 
 
 Key = tuple[str, ...]
@@ -248,6 +249,8 @@ def _key(item: str, groups: Sequence[picker.Group]) -> Key:
         return (ROW, session) if session else (HEAD, groups[int(group)]["title"])
     if group == cards.GAP:
         return (cards.GAP,)
+    if group == picker.RULE:
+        return (picker.RULE,)
     return (CARD, pane) if session else (MORE,)
 
 

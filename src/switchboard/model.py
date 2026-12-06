@@ -9,7 +9,7 @@ from dataclasses import dataclass
 
 from switchboard import git, panestate, projects, tmux
 from switchboard.git import Status, Worktree
-from switchboard.projects import Label, Project
+from switchboard.projects import Group, Label, Project
 from switchboard.tmux import Pane, Session
 
 
@@ -40,6 +40,10 @@ class Repo:
     @property
     def title(self) -> str:
         return self.label.title if self.label else self.name
+
+    @property
+    def group(self) -> Group | None:
+        return self.label.group if self.label else None
 
     @property
     def counts(self) -> Counter[str]:
@@ -81,9 +85,16 @@ def build(
         repos.append(
             Repo(path, git.repo_name(path), branch, _ordered(rows, branch), labels.get(path))
         )
-    repos.sort(key=lambda repo: (repo.title.casefold(), repo.path))
+    repos.sort(key=_rank)
     other.sort(key=lambda row: row.session.name.casefold())
     return Model(tuple(repos), tuple(other))
+
+
+def _rank(repo: Repo) -> tuple:
+    """Grouped repos first, by their group's rank, then the rest, each by title."""
+    group = repo.group
+    place = (0, group.rank, group.name.casefold()) if group else (1, 0, "")
+    return (*place, repo.title.casefold(), repo.path)
 
 
 def _where(session: Session) -> str:
