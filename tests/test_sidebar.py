@@ -474,7 +474,13 @@ if sys.argv[1:] == ["--version"]:
     print("0.59.0")
     sys.exit(0)
 folder = os.environ.get("SWITCHBOARD_SIDEBAR", "")
-names = ("FZF_API_KEY", "SWITCHBOARD_SIDEBAR", "SWITCHBOARD_THEME")
+names = (
+    "FZF_API_KEY",
+    "SWITCHBOARD_SIDEBAR",
+    "SWITCHBOARD_THEME",
+    "SWITCHBOARD_PICKED_THEME",
+    "SWITCHBOARD_SIDEBAR_THEME",
+)
 found = {{
     "env": {{name: os.environ[name] for name in names if name in os.environ}},
     "cache": os.path.isdir(folder) and sorted(os.listdir(folder)),
@@ -486,8 +492,9 @@ sys.exit(130)
 """
 
 
-def test_fzf_gets_an_api_key_and_the_folder_but_not_the_theme(inside, monkeypatch, tmp_path):
-    """Each reload finds the theme again, so a long-lived sidebar follows it."""
+def test_fzf_gets_an_api_key_the_folder_and_the_theme_it_starts_in(inside, monkeypatch, tmp_path):
+    """Each reload finds the theme again, so a long-lived sidebar follows it, and one that finds
+    another than fzf started in starts fzf again."""
     monkeypatch.delenv("SWITCHBOARD_THEME")
     trigger = Path(os.environ["XDG_DATA_HOME"], "theme-monitor", "theme-change.trigger")
     trigger.parent.mkdir(parents=True)
@@ -496,7 +503,8 @@ def test_fzf_gets_an_api_key_and_the_folder_but_not_the_theme(inside, monkeypatc
     (tmp_path / "bin" / "fzf").write_text(SPY.format(python=sys.executable, seen=str(seen)))
     assert cli.main(["sidebar"]) == 130
     found = json.loads(seen.read_text())
-    assert set(found["env"]) == {"FZF_API_KEY", "SWITCHBOARD_SIDEBAR"}
+    assert set(found["env"]) == {"FZF_API_KEY", "SWITCHBOARD_SIDEBAR", "SWITCHBOARD_SIDEBAR_THEME"}
+    assert found["env"]["SWITCHBOARD_SIDEBAR_THEME"] == "light"
     assert re.fullmatch("[0-9a-f]{32}", found["env"]["FZF_API_KEY"])
     assert found["cache"] == sorted(
         [sidebar.CARDS, picker.FOLDED, picker.MODEL, sidebar.SHOWN, sidebar.NEXT, sidebar.MOVES]
@@ -1029,3 +1037,135 @@ def test_the_new_pane_runs_the_sidebar_and_ends_with_it(window):
     result = subprocess.run(launch, capture_output=True, text=True, timeout=30, env=os.environ)
     assert (result.returncode, result.stderr) == (130, "")
     assert "--listen=127.0.0.1:0" in window.fzf.calls()[1]["args"]
+
+
+@pytest.mark.parametrize(
+    ("launched", "now", "restarts"),
+    [
+        ("dark", "light", True),
+        ("light", "dark", True),
+        ("dark", "dark", False),
+        ("", "light", False),
+        ("dark", "", False),
+    ],
+)
+def test_a_sidebar_starts_again_only_when_the_theme_has_moved(launched, now, restarts):
+    """A sidebar from before this recorded no theme, and keeps reloading."""
+    assert sidebar.restarts(launched, now) is restarts
+
+
+def themed(monkeypatch, now: str) -> Path:
+    """The theme found from now on, through theme-monitor's trigger file."""
+    monkeypatch.delenv("SWITCHBOARD_THEME")
+    trigger = Path(os.environ["XDG_DATA_HOME"], "theme-monitor", "theme-change.trigger")
+    trigger.parent.mkdir(parents=True, exist_ok=True)
+    trigger.write_text(f"{now}\n")
+    return trigger
+
+
+@pytest.mark.parametrize(("now", "restarts"), [("light", True), ("dark", False)])
+def test_a_poke_redraws_then_asks_fzf_to_start_again_if_the_theme_moved(
+    folder, monkeypatch, capsys, listener, now, restarts
+):
+    """fzf's side of a poke: the list in the theme found now, then, when fzf started in another,
+    an ask to become `__restart`, which ends it for the sidebar to start again."""
+    themed(monkeypatch, now)
+    monkeypatch.setattr(model, "load", fixture)
+    for name, value in (
+        (sidebar.FOLDER, folder),
+        (sidebar.LAUNCHED, "dark"),
+        ("FZF_PORT", str(listener.port)),
+        ("FZF_API_KEY", "k3y"),
+    ):
+        monkeypatch.setenv(name, value)
+    assert cli.main(["__redraw"]) == 0
+    red = "38;2;210;15;57" if now == "light" else RED
+    assert esc(red, FILL) in capsys.readouterr().out
+    if not restarts:
+        time.sleep(0.2)
+        assert listener.received == []
+        return
+    (request,) = listener.requests(1)
+    head, _, body = request.decode().partition("\r\n\r\n")
+    assert "x-api-key: k3y" in head.split("\r\n")
+    assert shlex.split(body.removeprefix("become:")) == [*SELF, "__restart"]
+
+
+def test_restart_keeps_the_cursor_s_item_for_the_next_fzf(tmp_path, monkeypatch):
+    shown = tmp_path / sidebar.SHOWN
+    shown.write_text(json.dumps([["head", "r"], ["row", "a"], ["row", "b"]]))
+    monkeypatch.setenv(sidebar.FOLDER, str(tmp_path))
+    monkeypatch.setenv("FZF_POS", "3")
+    assert cli.main(["__restart"]) == sidebar.RESTART
+    assert json.loads(shown.read_text()) == [["row", "b"]]
+
+
+@pytest.mark.parametrize(
+    "env",
+    [{"FZF_INPUT_STATE": "enabled", "FZF_QUERY": "x", "FZF_POS": "1"}, {"FZF_POS": "9"}, {}],
+)
+def test_restart_without_a_row_to_keep_still_ends_fzf(tmp_path, monkeypatch, env):
+    shown = tmp_path / sidebar.SHOWN
+    before = json.dumps([["row", "a"], ["row", "b"]])
+    shown.write_text(before)
+    monkeypatch.setenv(sidebar.FOLDER, str(tmp_path))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    assert cli.main(["__restart"]) == sidebar.RESTART
+    assert shown.read_text() == before
+
+
+# An `fzf` whose first run sees the theme change and ends as `__restart` would, keeping
+# `w/feat/x` under the cursor, and whose second is closed. Each keeps what the sidebar gave it.
+RESTARTING = """#!{python}
+import json, os, sys
+
+if sys.argv[1:] == ["--version"]:
+    print("0.59.0")
+    sys.exit(0)
+folder = os.environ["SWITCHBOARD_SIDEBAR"]
+with open(os.path.join(folder, "moves")) as moves:
+    first = moves.readline().strip()
+seen = {{
+    "env": {{name: os.environ.get(name, "") for name in {names!r}}},
+    "folder": folder,
+    "first": first,
+    "stdin": sys.stdin.read(),
+}}
+with open({log!r}, "a") as log:
+    log.write(json.dumps(seen) + "\\n")
+with open({log!r}) as log:
+    if sum(1 for _ in log) > 1:
+        sys.exit(130)
+with open({trigger!r}, "w") as trigger:
+    trigger.write("light\\n")
+with open(os.path.join(folder, "shown.json"), "w") as shown:
+    json.dump([["row", "w/feat/x"]], shown)
+sys.exit({restart})
+"""
+
+
+def test_the_sidebar_starts_fzf_again_in_the_new_theme_keeping_its_folder(
+    inside, monkeypatch, tmp_path
+):
+    trigger = themed(monkeypatch, "dark")
+    log = tmp_path / "launches.jsonl"
+    spy = RESTARTING.format(
+        python=sys.executable,
+        log=str(log),
+        trigger=str(trigger),
+        restart=sidebar.RESTART,
+        names=(sidebar.LAUNCHED, "FZF_API_KEY"),
+    )
+    (tmp_path / "bin" / "fzf").write_text(spy)
+    assert cli.main(["sidebar"]) == 130
+    first, second = (json.loads(line) for line in log.read_text().splitlines())
+    assert [launch["env"][sidebar.LAUNCHED] for launch in (first, second)] == ["dark", "light"]
+    assert first["env"]["FZF_API_KEY"] == second["env"]["FZF_API_KEY"]
+    assert first["folder"] == second["folder"]
+    assert esc(RED, FILL) in first["stdin"]
+    assert esc("38;2;210;15;57", FILL) in second["stdin"]
+    rows = [item[0] for item in COMPACT]
+    assert first["first"] == f"pos({rows.index('w/main') + 1})"
+    assert second["first"] == f"pos({rows.index('w/feat/x') + 1})"
+    assert not list(tmp_path.glob("switchboard-*"))

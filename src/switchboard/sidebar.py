@@ -11,6 +11,12 @@ in `@switchboard-layout`, to put back when it closes the sidebar.
 Each list it gives fzf, it also writes to its folder by who each item is, with where in it the
 cursor goes from each row of the list fzf shows. fzf's load binding moves the cursor there, so that
 a redraw never moves it off its item.
+
+fzf's colours are fixed when it starts, and some come from outside it, such as a wrapper that picks
+them by the system's mode. So fzf starts with the theme it was drawn in, in
+`$SWITCHBOARD_SIDEBAR_THEME`, and a poke's redraw that finds another asks it to become `__restart`.
+That leaves the cursor's item as the list fzf shows and exits with `RESTART`, and the sidebar starts
+fzf again with the same folder: its folds stay, and the cursor lands on the same item.
 """
 
 from __future__ import annotations
@@ -31,6 +37,8 @@ from pathlib import Path
 from switchboard import cards, picker, run, theme, tmux
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
+LAUNCHED = theme.LAUNCHED
+RESTART = 75
 STEP = f"[ {{3}} = {cards.GAP} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
 HELD = "j,k,g,G,/,q"
@@ -66,23 +74,26 @@ def show() -> int:
     from switchboard import attention
 
     folder = tempfile.mkdtemp(prefix="switchboard-")
-    # Taken before _draw() fixes this process's theme, so that each reload finds it again.
+    # Taken before _draw() picks this process's theme, so that each reload finds it again.
     env = {**os.environ, "FZF_API_KEY": os.urandom(16).hex(), FOLDER: folder}
     try:
         current = attention.current_session() or ""
-        _draw(folder, current)
         # As though fzf showed only the current session's row, so that the first list keeps the
         # cursor on it.
         Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
-        result = subprocess.run(
-            ["fzf", *fzf_args(folder)],
-            input=rows(folder),
-            stdout=subprocess.PIPE,
-            env=env,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
+        while True:
+            _draw(folder, current)
+            result = subprocess.run(
+                ["fzf", *fzf_args(folder)],
+                input=rows(folder),
+                stdout=subprocess.PIPE,
+                env={**env, LAUNCHED: os.environ[theme.PICKED]},
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if result.returncode != RESTART:
+                break
     finally:
         run.tmux(("set-option", "-p", "-u", "-t", pane, tmux.SIDEBAR))
         shutil.rmtree(folder, ignore_errors=True)
@@ -306,22 +317,55 @@ def _cards(folder: str) -> list[cards.Card]:
         saved = json.loads(Path(folder, CARDS).read_text(encoding="utf-8"))
     except OSError:
         return []
-    os.environ[theme.ENV] = saved["theme"]
+    os.environ[theme.PICKED] = saved["theme"]
     return [cards.Card(**card) for card in saved["cards"]]
 
 
 def poke(endpoints: Iterable[str]) -> None:
     """Asks each sidebar's fzf to reload, without waiting for its answer. A dead one refuses the
     connection at once."""
-    body = f"reload:{shlex.join([*picker.command(), '__redraw'])}".encode()
+    action = f"reload:{shlex.join([*picker.command(), '__redraw'])}"
     for endpoint in endpoints:
         port, _, key = endpoint.partition(" ")
-        head = f"POST / HTTP/1.1\r\nx-api-key: {key}\r\ncontent-length: {len(body)}\r\n\r\n"
-        with (
-            contextlib.suppress(OSError, ValueError, OverflowError),
-            socket.create_connection((HOST, int(port)), timeout=TIMEOUT) as conn,
-        ):
-            conn.sendall(head.encode() + body)
+        _post(port, key, action)
+
+
+def follow() -> None:
+    """After a poke's redraw, which recolours the list but not fzf: when the theme has changed
+    since fzf started, asks fzf to become `__restart`. Deciding here, in the sidebar's own fzf,
+    finds the theme as the sidebar does, whoever poked it."""
+    if restarts(os.environ.get(LAUNCHED, ""), os.environ.get(theme.PICKED, "")):
+        action = f"become:{shlex.join([*picker.command(), '__restart'])}"
+        _post(os.environ.get("FZF_PORT", ""), os.environ.get("FZF_API_KEY", ""), action)
+
+
+def restarts(launched: str, now: str) -> bool:
+    """Whether a sidebar whose fzf started in the `launched` theme starts again, now that the
+    theme is `now`. One started by an older switchboard recorded none, and keeps reloading."""
+    return bool(launched and now) and launched != now
+
+
+def restart(folder: str) -> int:
+    """fzf's last act before the sidebar starts it again: the cursor's item becomes the list fzf
+    shows, as at the first draw, so that the new fzf's cursor lands on it."""
+    at = _cursor()
+    try:
+        old = json.loads(Path(folder, SHOWN).read_text(encoding="utf-8")) if folder else []
+    except (OSError, ValueError):
+        old = []
+    if 0 < at <= len(old):
+        Path(folder, SHOWN).write_text(json.dumps(old[at - 1 : at]), encoding="utf-8")
+    return RESTART
+
+
+def _post(port: str, key: str, action: str) -> None:
+    body = action.encode()
+    head = f"POST / HTTP/1.1\r\nx-api-key: {key}\r\ncontent-length: {len(body)}\r\n\r\n"
+    with (
+        contextlib.suppress(OSError, ValueError, OverflowError),
+        socket.create_connection((HOST, int(port)), timeout=TIMEOUT) as conn,
+    ):
+        conn.sendall(head.encode() + body)
 
 
 def _draw(folder: str, current: str) -> None:
@@ -329,7 +373,7 @@ def _draw(folder: str, current: str) -> None:
     cards for every session but `current`."""
     from switchboard import model
 
-    os.environ[theme.ENV] = theme.detect()
+    os.environ[theme.PICKED] = theme.detect()
     found = model.load()
     groups = picker.render(found, current, compact=True)
     try:
@@ -342,5 +386,5 @@ def _draw(folder: str, current: str) -> None:
     Path(folder, picker.FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
     shown = cards.build((agent for row in every for agent in row.agents), current)
-    saved = {"theme": os.environ[theme.ENV], "cards": [dataclasses.asdict(c) for c in shown]}
+    saved = {"theme": os.environ[theme.PICKED], "cards": [dataclasses.asdict(c) for c in shown]}
     Path(folder, CARDS).write_text(json.dumps(saved), encoding="utf-8")

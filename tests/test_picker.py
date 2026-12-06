@@ -263,7 +263,8 @@ def test_keys(picking):
 
 
 def test_the_theme_is_found_once_and_passed_to_fzf(picking, monkeypatch):
-    """The preview runs under fzf, so it reads the picker's theme rather than finding its own."""
+    """The preview runs under fzf, so it reads the picker's theme rather than finding its own. The
+    user's `SWITCHBOARD_THEME` stays theirs: a stale one would pin every later picker."""
     stubs = picking
     monkeypatch.delenv("SWITCHBOARD_THEME")
     trigger = Path(os.environ["XDG_DATA_HOME"], "theme-monitor", "theme-change.trigger")
@@ -271,7 +272,8 @@ def test_the_theme_is_found_once_and_passed_to_fzf(picking, monkeypatch):
     trigger.write_text("light\n")
     stubs.fzf.reply(code=130)
     cli.main([])
-    assert os.environ["SWITCHBOARD_THEME"] == "light"
+    assert os.environ["SWITCHBOARD_PICKED_THEME"] == "light"
+    assert "SWITCHBOARD_THEME" not in os.environ
     assert esc("38;2;210;15;57", FILL) in picked(stubs)["stdin"]
 
 
