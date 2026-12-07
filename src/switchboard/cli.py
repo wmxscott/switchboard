@@ -37,6 +37,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_preview(argv[1:])
     if argv[:1] and argv[0] in SIDEBAR_BINDINGS:
         return cmd_sidebar_binding(argv)
+    if argv[:1] == ["__tidy"]:
+        from switchboard import pin
+
+        pin.tidy(argv[1] if argv[1:] else "")
+        return 0
     return _main(argv)
 
 
@@ -68,13 +73,18 @@ def _main(argv: list[str]) -> int:
     p.set_defaults(func=cmd_refresh)
 
     p = sub.add_parser("sidebar", help="the picker's list, compact and live, in this pane")
-    p.add_argument(
+    how = p.add_mutually_exclusive_group()
+    how.add_argument(
         "--toggle",
         nargs="?",
         const="",
         metavar="PANE",
         help="close the sidebar in PANE's window, or open one there; by default, this pane's",
     )
+    how.add_argument(
+        "--pin", action="store_true", help="keep a sidebar in every window, new ones included"
+    )
+    how.add_argument("--unpin", action="store_true", help="stop pinning, and close every sidebar")
     p.set_defaults(func=cmd_sidebar)
 
     args = parser.parse_args(argv)
@@ -157,9 +167,14 @@ def cmd_sidebar(args) -> int:
     from switchboard import picker, sidebar
 
     try:
-        if args.toggle is None:
+        if args.pin or args.unpin:
+            from switchboard import pin
+
+            pin.pin() if args.pin else pin.unpin()
+        elif args.toggle is None:
             return sidebar.show()
-        sidebar.toggle(args.toggle)
+        else:
+            sidebar.toggle(args.toggle)
         return 0
     except picker.PickerError as error:
         _err(str(error))
