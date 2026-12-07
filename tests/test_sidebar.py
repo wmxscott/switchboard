@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from switchboard import attention, cards, cli, model, picker, roster, sidebar
+from switchboard import attention, cards, cli, model, picker, roster, sidebar, snapshot
 from switchboard.git import Status, Worktree
 from switchboard.model import Model, Repo, Row
 from switchboard.projects import Group, Label
@@ -1013,30 +1013,144 @@ def test_poke_skips_dead_and_broken_endpoints_without_waiting(listener):
     assert len(listener.requests(1)) == 1
 
 
-def panes(stubs, *sidebars: str) -> None:
-    rows = [f"w/main\t0\t{n}\t%{n}\tfzf\t\t\t\t\t\t\t\t\t\t{s}\n" for n, s in enumerate(sidebars)]
-    agent = "w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\n"
+def pane_line(n: int, endpoint: str, viewed: str = "1", session: str = "w/main") -> str:
+    return f"{session}\t0\t{n}\t%{n}\tfzf{chr(9) * 10}{endpoint}\t{viewed}\n"
+
+
+def panes(stubs, *sidebars: str, viewed: str = "1") -> None:
+    """A done agent, and a pane for each of `sidebars`, viewed by a client unless `viewed` is 0."""
+    agent = "w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\n"
     stubs.tmux.answer("list-sessions", stdout="w/main\t\t/w\t0\t\nother\t\t/o\t0\t\n")
+    rows = (pane_line(n, endpoint, viewed) for n, endpoint in enumerate(sidebars))
     stubs.tmux.answer("list-panes", stdout=agent + "".join(rows))
 
 
-def test_refresh_pokes_each_sidebar(stubs, listener):
-    other = Listener()
-    try:
-        panes(stubs, f"{listener.port} a", "", f"{other.port} b")
-        attention.refresh()
-        assert len(listener.requests(1)) == 1
-        assert len(other.requests(1)) == 1
-    finally:
-        other.close()
-    assert b"x-api-key: a\r\n" in listener.received[0]
-    assert b"x-api-key: b\r\n" in other.received[0]
+SHARE = ["run-shell", "-b", shlex.join([*SELF, "__share"])]
 
 
-def test_seen_pokes_sidebars_too(stubs, listener):
-    panes(stubs, f"{listener.port} a")
+@pytest.mark.parametrize("viewed", ["1", "0"])
+def test_refresh_shares_in_the_background_with_any_sidebar_open(stubs, monkeypatch, viewed):
+    poked = []
+    monkeypatch.setattr(sidebar, "poke", poked.append)
+    panes(stubs, "4000 a", "", viewed=viewed)
+    attention.refresh()
+    assert stubs.tmux.calls()[-1][-len(SHARE) :] == SHARE
+    assert poked == []
+
+
+def test_seen_shares_too(stubs):
+    panes(stubs, "4000 a")
     attention.seen("w/main")
-    assert len(listener.requests(1)) == 1
+    assert stubs.tmux.calls()[-1][-len(SHARE) :] == SHARE
+
+
+def test_refresh_shares_nothing_with_only_a_sidebar_starting(stubs):
+    panes(stubs, sidebar.STARTING)
+    attention.refresh()
+    assert all(SHARE[0] not in call for call in stubs.tmux.calls())
+
+
+def sidebar_pane(pane: str, endpoint: str, viewed: bool = True, session: str = "s") -> Pane:
+    return Pane(session, 0, pane, "fzf", sidebar=endpoint, viewed=viewed)
+
+
+def test_wake_gives_the_viewed_sidebars_then_the_rest():
+    found = [
+        Pane("s", 0, "%1", "claude", "lead", "done", viewed=True),
+        sidebar_pane("%3", "4100 b", viewed=False),
+        sidebar_pane("%2", "4000 a"),
+        sidebar_pane("%5", "4300 own"),
+        sidebar_pane("%6", "starting"),
+        sidebar_pane("%7", "4400 linked", viewed=False, session="one"),
+        sidebar_pane("%7", "4400 linked", session="two"),
+        sidebar_pane("%7", "4400 linked", viewed=False, session="three"),
+    ]
+    assert sidebar.wake(found, own="%5") == (["4000 a", "4400 linked"], ["4100 b"])
+
+
+def test_share_builds_once_and_pokes_the_viewed_sidebars_first(stubs, monkeypatch):
+    built, poked, slept = [], [], []
+    real = model.build
+    monkeypatch.setattr(model, "build", lambda *a, **kw: built.append(kw) or real(*a, **kw))
+    monkeypatch.setattr(
+        sidebar, "poke", lambda endpoints, shared: poked.append((endpoints, shared))
+    )
+    monkeypatch.setattr(sidebar.time, "sleep", lambda s: slept.append(len(poked)))
+    panes(stubs, "4000 a", "4100 b")
+    stubs.tmux.answer(
+        "list-panes",
+        stdout="w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\n"
+        + pane_line(1, "4100 away", "0", "other")
+        + pane_line(2, "4000 seen"),
+    )
+    sidebar.share()
+    assert built == [{"git_status": False}]
+    ((first, shared), (then, again)) = poked
+    assert (first, then, slept) == (["4000 seen"], ["4100 away"], [1])
+    assert shared == again == snapshot.saved()
+    found = snapshot.load(shared)
+    assert [row.session.name for row in found.other] == ["other", "w/main"]
+    assert [agent.id for agent in found.other[1].agents] == ["%9"]
+
+
+def test_share_waits_for_nothing_when_no_client_views_a_sidebar(stubs, monkeypatch):
+    poked = []
+    monkeypatch.setattr(sidebar, "poke", lambda endpoints, shared: poked.append(endpoints))
+    monkeypatch.setattr(sidebar.time, "sleep", lambda s: pytest.fail("waited"))
+    panes(stubs, "4000 a", viewed="0")
+    sidebar.share()
+    assert poked == [[], ["4000 a"]]
+
+
+def test_share_with_no_sidebar_builds_nothing(stubs, monkeypatch):
+    monkeypatch.setattr(model, "build", lambda *a, **kw: pytest.fail("built"))
+    panes(stubs, "", sidebar.STARTING)
+    sidebar.share()
+
+
+def test_a_nudge_redraws_from_the_last_shared_model(stubs, monkeypatch):
+    poked = []
+    monkeypatch.setattr(
+        sidebar, "poke", lambda endpoints, shared: poked.append((endpoints, shared))
+    )
+    panes(stubs, "4000 own", "4100 b", viewed="0")
+    sidebar.nudge("%0")
+    assert poked == [(["4100 b"], "")]
+    shared = snapshot.save(Model())
+    sidebar.nudge("%0")
+    assert poked[-1] == (["4100 b"], shared)
+
+
+def test_poke_names_the_shared_model(listener):
+    sidebar.poke([f"{listener.port} k"], "/run/x y.model")
+    (request,) = listener.requests(1)
+    body = request.decode().partition("\r\n\r\n")[2]
+    assert shlex.split(body.removeprefix("reload:")) == [*SELF, "__redraw", "/run/x y.model"]
+
+
+def test_redraw_from_the_shared_model_reads_no_sessions_and_keeps_the_users_order(
+    stubs, monkeypatch, sized, tmp_path
+):
+    monkeypatch.setattr(model, "load", lambda: pytest.fail("built the model again"))
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    plain_order = Model((gadget(), widget()))
+    shared = snapshot.save(plain_order)
+    moved = []
+    monkeypatch.setattr(model, "ordered", lambda found: moved.append(found) or found)
+    folder = tmp_path / "cache"
+    folder.mkdir()
+    sidebar.redraw(str(folder), shared)
+    assert moved == [plain_order]
+    assert "list-sessions" not in [call[0] for call in stubs.tmux.calls()]
+
+
+def test_redraw_builds_the_model_when_the_shared_one_is_gone(stubs, monkeypatch, sized, tmp_path):
+    monkeypatch.setattr(model, "load", fixture)
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    out = sidebar.redraw(str(tmp_path), str(tmp_path / "gone.model"))
+    assert fields(items(out)) == [*COMPACT, gap(20 - 9 - 3), GADGET]
 
 
 def test_refresh_without_a_sidebar_does_no_more(stubs, monkeypatch):

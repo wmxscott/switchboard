@@ -14,6 +14,7 @@ STATE_USAGE = (
 SIDEBAR_BINDINGS = (
     "__listen",
     "__redraw",
+    "__share",
     "__restart",
     "__switch",
     "__rows0",
@@ -166,9 +167,10 @@ def cmd_sidebar(args) -> int:
 
 
 def cmd_sidebar_binding(argv: list[str]) -> int:
-    """The sidebar's own fzf bindings: `__listen`, `__redraw`, `__restart`, `__park`, `__rows0
-    <folder>`, `__view0 <folder>` and `__switch <session> [pane]`, and its pane's hook, `__blur
-    <pane>`. `__redraw` writes the list before anything can end its fzf."""
+    """The sidebar's own fzf bindings: `__listen`, `__redraw [shared]`, `__restart`, `__park`,
+    `__rows0 <folder>`, `__view0 <folder>` and `__switch <session> [pane]`, its pane's hook,
+    `__blur <pane>`, and `refresh`'s `__share`. `__redraw` writes the list before anything can end
+    its fzf."""
     import os
 
     from switchboard import sidebar
@@ -176,9 +178,12 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
     if argv[0] == "__listen":
         sidebar.listen()
     elif argv[0] == "__redraw":
-        sys.stdout.write(sidebar.redraw(os.environ.get(sidebar.FOLDER, "")))
+        shared = argv[1] if argv[1:] else ""
+        sys.stdout.write(sidebar.redraw(os.environ.get(sidebar.FOLDER, ""), shared))
         sys.stdout.flush()
         sidebar.follow()
+    elif argv[0] == "__share":
+        sidebar.share()
     elif argv[0] == "__restart":
         return sidebar.restart(os.environ.get(sidebar.FOLDER, ""))
     elif argv[0] == "__blur":

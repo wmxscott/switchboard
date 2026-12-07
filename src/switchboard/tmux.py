@@ -1,5 +1,5 @@
-"""The two tmux reads: every session, and every pane with its agent state and any sidebar's
-endpoint."""
+"""The two tmux reads: every session, and every pane with its agent state, any sidebar's endpoint,
+and whether a client views its window."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ PANE_FIELDS = (
     "pane_current_command",
     *panestate.OPTIONS,
     SIDEBAR,
+    panestate.VIEWED,
 )
 
 
@@ -55,6 +56,7 @@ class Pane:
     sidebar: str = ""
     index: int = 0
     session_id: str = ""
+    viewed: bool = False
 
     @property
     def is_agent(self) -> bool:
@@ -83,11 +85,12 @@ def parse_sessions(text: str) -> list[Session]:
 def parse_panes(text: str) -> list[Pane]:
     found = []
     for row in _rows(text, len(PANE_FIELDS)):
-        name, win, index, pid, cmd, role, turn, keys, at, agent, why, task, card, sid, sidebar = row
+        name, win, index, pid, cmd, role, turn, keys, at, agent, why, task, card, sid, *more = row
+        sidebar, viewed = more
         pending = panestate.decode_pending(keys)
         reasons = tuple(panestate.decode_reasons(why).items())
         stored = (role, turn, pending, _int(at), agent, reasons, panestate.decode_task(task))
-        rest = (_int(card), sidebar, _int(index), sid)
+        rest = (_int(card), sidebar, _int(index), sid, _int(viewed) > 0)
         found.append(Pane(name, _int(win), pid, cmd, *stored, *rest))
     return found
 
@@ -126,8 +129,11 @@ def _rank(agent: Pane) -> tuple[int, int, bool, str, str, int, int]:
 
 
 def _query(command: str, fields: Iterable[str], *flags: str) -> str:
-    fmt = "\t".join(f"#{{{field}}}" for field in fields)
-    return run.output("tmux", command, *flags, "-F", fmt) or ""
+    return run.output("tmux", command, *flags, "-F", form(fields)) or ""
+
+
+def form(fields: Iterable[str]) -> str:
+    return "\t".join(f"#{{{field}}}" for field in fields)
 
 
 def _rows(text: str, width: int) -> Iterator[list[str]]:

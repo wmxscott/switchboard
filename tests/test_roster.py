@@ -6,7 +6,7 @@ import re
 
 import pytest
 
-from switchboard import roster, sidebar
+from switchboard import roster, sidebar, tmux
 from switchboard.git import Worktree
 from switchboard.model import Model, Repo, Row
 from switchboard.roster import Entry
@@ -165,21 +165,27 @@ def test_a_folder_with_no_view_is_the_tree(tmp_path):
     assert roster.drawn(str(tmp_path)) == ("agents", "w/main")
 
 
+def pane_line(pane: str, endpoint: str, viewed: str) -> str:
+    return f"w/main\t0\t0\t{pane}\tfzf" + "\t" * 10 + f"{endpoint}\t{viewed}\n"
+
+
 def test_flip_switches_the_folder_sets_tmux_and_redraws_the_other_sidebars(
     stubs, tmp_path, monkeypatch
 ):
     monkeypatch.setenv("TMUX_PANE", "%5")
     poked = []
-    monkeypatch.setattr(sidebar, "poke", lambda endpoints: poked.append(list(endpoints)))
-    stubs.tmux.answer("set-option", stdout="%1\t\n%5\t4000 own\n%6\t4100 key\n%7\tstarting\n")
+    monkeypatch.setattr(sidebar, "poke", lambda endpoints, shared: poked.append(list(endpoints)))
+    listed = [("%1", "", "1"), ("%5", "4000 own", "1"), ("%8", "4200 away", "0")]
+    listed += [("%6", "4100 key", "1"), ("%7", "starting", "1")]
+    stubs.tmux.answer("set-option", stdout="".join(pane_line(*pane) for pane in listed))
     roster.keep(str(tmp_path), "tree", "w/main")
     assert roster.flip(str(tmp_path)) == "agents"
     assert roster.drawn(str(tmp_path)) == ("agents", "w/main")
     assert stubs.tmux.calls() == [
         [
             *("set-option", "-g", "@switchboard-view", "agents", ";"),
-            *("list-panes", "-a", "-F", "#{pane_id}\t#{@switchboard-sidebar}"),
+            *("list-panes", "-a", "-F", tmux.form(tmux.PANE_FIELDS)),
         ]
     ]
-    assert poked == [["4100 key"]]
+    assert poked == [["4100 key", "4200 away"]]
     assert roster.flip(str(tmp_path)) == "tree"

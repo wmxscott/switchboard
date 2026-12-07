@@ -1,8 +1,8 @@
 """`@attention`: each session's status bar names the other sessions that need the user or are done.
 
 The value is a tmux format that `status-right` shows with `#{E:@attention}`. It shows nothing in a
-window with a sidebar, whose cards stand in for it. Writing it also asks each open sidebar to
-redraw.
+window with a sidebar, whose cards stand in for it. Writing it also has `__share`, in the
+background, redraw each open sidebar.
 """
 
 from __future__ import annotations
@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import itertools
 import os
+import shlex
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -101,17 +102,16 @@ def unless_sidebar(segment: str) -> str:
 def _write(sessions: Sequence[Session], panes: Sequence[Pane]) -> None:
     agents = tmux.agents_by_session(panes)
     states = {s.name: [a.state for a in agents.get(s.name, ())] for s in sessions}
-    commands = []
+    commands: list[Sequence[str]] = []
     for session in sessions:
         value = unless_sidebar(render(states, session.name))
         if value != session.attention:
             commands.append(("set-option", "-t", f"={session.name}:", tmux.ATTENTION, value))
-    run.tmux(*commands)
-    sidebars = [pane.sidebar for pane in panes if pane.sidebar]
-    if sidebars:
-        from switchboard import sidebar
+    if any(" " in pane.sidebar for pane in panes):
+        from switchboard import picker
 
-        sidebar.poke(sidebars)
+        commands.append(("run-shell", "-b", shlex.join([*picker.command(), "__share"])))
+    run.tmux(*commands)
 
 
 def _entry(name: str, counts: Counter[str], group: str) -> list[tuple[str, str]]:

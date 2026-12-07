@@ -99,20 +99,13 @@ def flip(folder: str) -> str:
     view, current = drawn(folder)
     view = other(view)
     keep(folder, view, current)
-    own = os.environ.get("TMUX_PANE", "")
     found = run.tmux(
         ("set-option", "-g", OPTION, view),
-        ("list-panes", "-a", "-F", f"#{{pane_id}}\t#{{{tmux.SIDEBAR}}}"),
+        ("list-panes", "-a", "-F", tmux.form(tmux.PANE_FIELDS)),
     )
-    endpoints = [
-        endpoint
-        for pane, _, endpoint in (line.partition("\t") for line in (found or "").splitlines())
-        if " " in endpoint and pane != own
-    ]
-    if endpoints:
-        from switchboard import sidebar
+    from switchboard import sidebar
 
-        sidebar.poke(endpoints)
+    sidebar.nudge(os.environ.get("TMUX_PANE", ""), tmux.parse_panes(found or ""))
     return view
 
 

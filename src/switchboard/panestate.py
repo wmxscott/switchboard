@@ -31,6 +31,8 @@ SESSION_ID = "@switchboard-session-id"
 OPTIONS = (ROLE, TURN, PENDING, AT, AGENT, REASONS, TASK, CARD_AT, SESSION_ID)
 
 SIDEBAR = "@switchboard-sidebar"
+# A tmux format, not 0 when a client views the window it's expanded for.
+VIEWED = "?window_active,#{session_attached},0"
 # A tmux format, not empty when the window it's expanded for has a sidebar.
 SIDEBAR_OPEN = f"#{{P:#{{{SIDEBAR}}}}}"
 

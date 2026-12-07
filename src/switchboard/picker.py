@@ -510,12 +510,9 @@ def move(folder: str, step: int, read0: bool = False) -> str:
 
 
 def _poke_others() -> None:
-    from switchboard import sidebar, tmux
+    from switchboard import sidebar
 
-    own = os.environ.get("TMUX_PANE", "")
-    found = [pane.sidebar for pane in tmux.panes() if pane.sidebar and pane.id != own]
-    if found:
-        sidebar.poke(found)
+    sidebar.nudge(os.environ.get("TMUX_PANE", ""))
 
 
 def _change_header(hint: str) -> str:
