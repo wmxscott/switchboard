@@ -93,7 +93,7 @@ def gadget() -> Repo:
     )
 
 
-def fixture() -> Model:
+def fixture(git_status: bool = True) -> Model:
     other = (
         Row(Session("scratch", "", "/tmp"), None, (Pane("scratch", 4, "%9", "claude", "lead"),)),
         Row(Session("home", "", "/home"), None),
@@ -235,9 +235,30 @@ def inside(stubs, monkeypatch, tmp_path):
     monkeypatch.setenv("COLUMNS", "32")
     monkeypatch.setattr(model, "load", fixture)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(sidebar, "become", becoming(monkeypatch))
     stubs.tmux.answer("display-message", stdout="w/main\n")
     stubs.fzf.reply("0.59.0\n")
     return stubs
+
+
+# What a test's fzf exits with to stand for becoming `__restart`, which the real fzf does in place.
+BECOME = 75
+
+
+def becoming(monkeypatch):
+    """`sidebar.become` without replacing the test's own process: it runs fzf and gives its exit
+    code, and runs `__restart` here when fzf ends as though it had become that."""
+
+    def became(argv: list[str], env: dict[str, str], source: str) -> int:
+        with open(source, encoding="utf-8") as stdin:
+            ran = subprocess.run(argv, stdin=stdin, env=env, stdout=subprocess.DEVNULL, check=False)
+        if ran.returncode != BECOME:
+            return ran.returncode
+        for name in (sidebar.FOLDER, "FZF_API_KEY"):
+            monkeypatch.setenv(name, env[name])
+        return cli.main(["__restart"])
+
+    return became
 
 
 def opened(stubs) -> dict:
@@ -341,7 +362,7 @@ def test_with_no_cards_the_sidebar_is_the_list_alone(inside, monkeypatch):
     stubs = inside
     stubs.fzf.reply(code=130)
     calm = Model((widget(),), fixture().other)
-    monkeypatch.setattr(model, "load", lambda: calm)
+    monkeypatch.setattr(model, "load", lambda git_status=True: calm)
     cli.main(["sidebar"])
     shown = fields(items(opened(stubs)["stdin"]))
     assert [item[3] for item in shown] == [item[3] for item in COMPACT[2:]]
@@ -406,12 +427,13 @@ def test_tab_folds_through_the_hidden_commands_and_reloads_nul_separated_items(t
     assert fields(items(sh(reload))) == [*COMPACT[:2], SHUT_W, *COMPACT[6:]]
 
 
-def test_no_key_closes_it(inside):
+def test_no_key_but_ctrl_c_closes_it(inside):
     stubs = inside
     stubs.fzf.reply(code=130)
     cli.main(["sidebar"])
     args = opened(stubs)["args"]
-    assert not [arg for arg in args if "accept" in arg or "abort" in arg]
+    closing = [arg for arg in args if "accept" in arg or "abort" in arg]
+    assert [arg.partition(":")[0] for arg in closing] == ["ctrl-c"]
 
 
 def test_no_hints_show_in_or_out_of_a_search(inside):
@@ -462,12 +484,16 @@ def test_enter_on_a_header_does_nothing(stubs):
     assert stubs.tmux.calls() == []
 
 
-def test_start_records_the_port_and_key_on_its_pane(stubs):
+def test_start_records_the_port_and_key_on_its_pane_then_shares_the_model_again(stubs):
+    """A change while it started could have shared a model it missed."""
     start = bindings(sidebar.fzf_args("/f"))["start"].removeprefix("execute-silent:")
     assert sh(start, TMUX_PANE=PANE, FZF_PORT="53122", FZF_API_KEY="k3y") == ""
-    assert stubs.tmux.calls() == [
-        ["set-option", "-p", "-t", PANE, "@switchboard-sidebar", "53122 k3y"]
+    (call,) = stubs.tmux.calls()
+    assert call[:-1] == [
+        *("set-option", "-p", "-t", PANE, "@switchboard-sidebar", "53122 k3y", ";"),
+        *("run-shell", "-b"),
     ]
+    assert shlex.split(call[-1]) == [*SELF, "__share"]
 
 
 # An `fzf` that keeps what the sidebar gave it: some of its environment, the files in the
@@ -514,22 +540,78 @@ def test_fzf_gets_an_api_key_the_folder_and_the_theme_it_starts_in(inside, monke
     assert found["cache"] == sorted(
         [
             *(sidebar.CARDS, picker.FOLDED, picker.MODEL, picker.SOURCE, sidebar.SHOWN),
-            sidebar.NEXT,
+            *(sidebar.NEXT, sidebar.INPUT),
             *(sidebar.MOVES, roster.VIEW, sidebar.VIEWERS),
         ]
     )
     assert esc("38;2;210;15;57", FILL) in found["stdin"]
 
 
-def test_on_exit_it_unsets_its_pane_option_and_removes_its_folder(inside, tmp_path):
-    stubs = inside
-    stubs.fzf.reply(code=130)
-    cli.main(["sidebar"])
-    assert stubs.tmux.calls()[-1] == [
-        *("set-option", "-p", "-u", "-t", PANE, "@switchboard-sidebar", ";"),
-        *("set-hook", "-p", "-u", "-t", PANE, "pane-focus-out"),
+def test_ctrl_c_ends_it_after_unsetting_its_pane_option_and_removing_its_folder(
+    stubs, monkeypatch, tmp_path
+):
+    folder = tmp_path / "switchboard-x"
+    folder.mkdir()
+    binding = bindings(sidebar.fzf_args(str(folder)))["ctrl-c"]
+    command = binding.removeprefix("execute-silent(").removesuffix(")+abort")
+    assert shlex.split(command) == [*SELF, "__done", str(folder)]
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    assert cli.main(shlex.split(command)[len(SELF) :]) == 0
+    assert stubs.tmux.calls() == [
+        [
+            *("set-option", "-p", "-u", "-t", PANE, "@switchboard-sidebar", ";"),
+            *("set-hook", "-p", "-u", "-t", PANE, "pane-focus-out"),
+        ]
     ]
-    assert not list(tmp_path.glob("switchboard-*"))
+    assert not folder.exists()
+
+
+def test_the_sidebar_becomes_fzf_reading_its_first_list(inside, monkeypatch):
+    """No Python stays behind fzf."""
+    seen = {}
+
+    def became(argv, env, source):
+        seen.update(argv=argv, key=env["FZF_API_KEY"], stdin=Path(source).read_text())
+        return 0
+
+    monkeypatch.setattr(sidebar, "become", became)
+    assert cli.main(["sidebar"]) == 0
+    assert seen["argv"][0] == "fzf"
+    assert len(seen["key"]) == 32
+    assert fields(items(seen["stdin"]))[0][3] == COMPACT[0][3]
+
+
+def test_become_replaces_the_process_reading_the_list(tmp_path):
+    source = tmp_path / "input"
+    source.write_text("a\0b\0")
+    script = (
+        "import sys; from switchboard import sidebar; "
+        f"sidebar.become(['sh', '-c', 'cat; exit 7'], {{}}, {str(source)!r}); print('stayed')"
+    )
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert (result.returncode, result.stdout) == (7, "a\0b\0")
+
+
+def test_a_new_sidebar_draws_from_the_model_last_shared(inside, monkeypatch):
+    shared = snapshot.save(Model(other=(Row(Session("shared", "", "/s"), None),)))
+    assert shared
+    monkeypatch.setattr(model, "load", lambda git_status=True: pytest.fail("built the model"))
+    inside.fzf.reply(code=130)
+    cli.main(["sidebar"])
+    assert "shared" in opened(inside)["stdin"]
+
+
+def test_without_a_shared_model_the_sidebar_builds_one_without_git_status(inside, monkeypatch):
+    asked = []
+
+    def load(git_status: bool = True) -> Model:
+        asked.append(git_status)
+        return fixture()
+
+    monkeypatch.setattr(model, "load", load)
+    inside.fzf.reply(code=130)
+    cli.main(["sidebar"])
+    assert asked == [False]
 
 
 @pytest.mark.parametrize("code", [0, 1])
@@ -539,13 +621,6 @@ def test_fzf_ending_otherwise_ends_the_sidebar_quietly(inside, capsys, code):
     assert cli.main(["sidebar"]) == code
     assert capsys.readouterr() == ("", "")
     assert not [call for call in stubs.tmux.calls() if call[0] == "switch-client"]
-
-
-def test_an_fzf_error_is_reported(inside, capsys):
-    stubs = inside
-    stubs.fzf.reply(code=2)
-    assert cli.main(["sidebar"]) == 1
-    assert capsys.readouterr().err == "switchboard: fzf exited with status 2\n"
 
 
 @pytest.mark.parametrize("env", [{}, {"TMUX": "/tmp/stub,1,0"}, {"TMUX_PANE": PANE}])
@@ -575,7 +650,7 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
     (folder / picker.MODEL).write_text(json.dumps(picker.render(fixture(), "", compact=True)))
     (folder / picker.FOLDED).write_text("[1]")
     alpha = Repo("/a", "alpha", "main", (worktree("alpha", "main", "/a", (1, "lead", "done")),))
-    monkeypatch.setattr(model, "load", lambda: Model((alpha, gadget(), widget())))
+    monkeypatch.setattr(model, "load", lambda git_status=True: Model((alpha, gadget(), widget())))
     monkeypatch.setenv("TMUX_PANE", PANE)
     stubs.tmux.answer("display-message", stdout="alpha\n")
     out = sidebar.redraw(str(folder))
@@ -627,7 +702,7 @@ def moved(folder: str, at: int, count: int) -> int:
 def poked(monkeypatch, folder: str, found: Model, at: int) -> tuple[list[tuple[str, ...]], int]:
     """fzf's side of a poke, with the cursor on row `at`: the items it reloads, and the cursor's
     row once they land."""
-    monkeypatch.setattr(model, "load", lambda: found)
+    monkeypatch.setattr(model, "load", lambda git_status=True: found)
     monkeypatch.setenv("FZF_POS", str(at))
     shown = fields(items(sidebar.redraw(folder)))
     return shown, moved(folder, at, len(shown))
@@ -808,7 +883,8 @@ def test_tab_keeps_the_cursor_on_the_folded_header_once_the_list_lands(folder, m
 
 def test_a_list_moves_the_cursor_once_and_never_while_a_search_filters_it(folder, monkeypatch):
     poked(monkeypatch, folder, sessions(*TWO), 1)
-    monkeypatch.setattr(model, "load", lambda: sessions(("a0", 6, "idle"), ("a", 1, "idle")))
+    calm = sessions(("a0", 6, "idle"), ("a", 1, "idle"))
+    monkeypatch.setattr(model, "load", lambda git_status=True: calm)
     monkeypatch.setenv("FZF_POS", "2")
     sidebar.redraw(folder)
     assert land(folder, 2, FZF_INPUT_STATE="enabled", FZF_QUERY="a") == ""
@@ -1135,7 +1211,7 @@ def test_poke_names_the_shared_model(listener):
 def test_redraw_from_the_shared_model_reads_no_sessions_and_keeps_the_users_order(
     stubs, monkeypatch, sized, tmp_path
 ):
-    monkeypatch.setattr(model, "load", lambda: pytest.fail("built the model again"))
+    monkeypatch.setattr(model, "load", lambda git_status=True: pytest.fail("built the model again"))
     monkeypatch.setenv("TMUX_PANE", PANE)
     stubs.tmux.answer("display-message", stdout="w/main\n")
     plain_order = Model((gadget(), widget()))
@@ -1399,8 +1475,21 @@ def test_restart_keeps_the_cursor_s_item_for_the_next_fzf(tmp_path, monkeypatch)
     shown.write_text(json.dumps([["head", "r"], ["row", "a"], ["row", "b"]]))
     monkeypatch.setenv(sidebar.FOLDER, str(tmp_path))
     monkeypatch.setenv("FZF_POS", "3")
-    assert cli.main(["__restart"]) == sidebar.RESTART
+    started = restarting(monkeypatch)
+    assert cli.main(["__restart"]) == 0
     assert json.loads(shown.read_text()) == [["row", "b"]]
+    assert started == [(str(tmp_path), "k3y")]
+
+
+def restarting(monkeypatch) -> list[tuple[str, str]]:
+    """Each folder and key `__restart` starts the sidebar again with, in the current session."""
+    started: list[tuple[str, str]] = []
+    monkeypatch.setenv("FZF_API_KEY", "k3y")
+    monkeypatch.setattr(sidebar.os, "environ", {**os.environ, "TMUX_PANE": ""})
+    monkeypatch.setattr(
+        sidebar, "_start", lambda folder, current, key: started.append((folder, key)) or 0
+    )
+    return started
 
 
 @pytest.mark.parametrize(
@@ -1414,8 +1503,10 @@ def test_restart_without_a_row_to_keep_still_ends_fzf(tmp_path, monkeypatch, env
     monkeypatch.setenv(sidebar.FOLDER, str(tmp_path))
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    assert cli.main(["__restart"]) == sidebar.RESTART
+    started = restarting(monkeypatch)
+    assert cli.main(["__restart"]) == 0
     assert shown.read_text() == before
+    assert started == [(str(tmp_path), "k3y")]
 
 
 # An `fzf` whose first run sees the theme change and ends as `__restart` would, keeping
@@ -1457,7 +1548,7 @@ def test_the_sidebar_starts_fzf_again_in_the_new_theme_keeping_its_folder(
         python=sys.executable,
         log=str(log),
         trigger=str(trigger),
-        restart=sidebar.RESTART,
+        restart=BECOME,
         names=(sidebar.LAUNCHED, "FZF_API_KEY"),
     )
     (tmp_path / "bin" / "fzf").write_text(spy)
@@ -1471,7 +1562,6 @@ def test_the_sidebar_starts_fzf_again_in_the_new_theme_keeping_its_folder(
     rows = [item[0] for item in COMPACT]
     assert first["first"] == f"pos({rows.index('w/main') + 1})"
     assert second["first"] == f"pos({rows.index('w/feat/x') + 1})"
-    assert not list(tmp_path.glob("switchboard-*"))
 
 
 def test_a_groups_divider_and_the_closing_rule_reach_the_edge(tmp_path, sized):

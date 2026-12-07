@@ -16,8 +16,12 @@ a redraw never moves it off its item.
 fzf's colours are fixed when it starts, and some come from outside it, such as a wrapper that picks
 them by the system's mode. So fzf starts with the theme it was drawn in, in
 `$SWITCHBOARD_SIDEBAR_THEME`, and a poke's redraw that finds another asks it to become `__restart`.
-That leaves the cursor's item as the list fzf shows and exits with `RESTART`, and the sidebar starts
-fzf again with the same folder: its folds stay, and the cursor lands on the same item.
+That leaves the cursor's item as the list fzf shows and starts fzf again with the same folder: its
+folds stay, and the cursor lands on the same item.
+
+The sidebar's Python becomes fzf once it has drawn the first list, so that each sidebar costs only
+its fzf while it waits. Ctrl-C, which ends it, first runs `__done`, which drops its pane's tag and
+hook and removes its folder.
 
 fzf's cursor band can't hide while its pane has no focus, so a hook on the pane, as the focus
 leaves it, parks the cursor on the current session's row, which wears the same band.
@@ -32,7 +36,6 @@ import os
 import shlex
 import shutil
 import socket
-import subprocess
 import tempfile
 import time
 from collections.abc import Iterable, Sequence
@@ -42,7 +45,6 @@ from switchboard import cards, picker, roster, run, snapshot, theme, tmux
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
-RESTART = 75
 STEP = f"[ {{3}} = {cards.GAP} -o {{3}} = {picker.RULE} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
 HELD = "j,k,J,K,g,G,/,q,[,]"
@@ -54,6 +56,7 @@ LAYOUT = "@switchboard-layout"
 PINNED, HIDDEN, ON = "@switchboard-pinned", "@switchboard-sidebar-hidden", "on"
 LATER = 0.15
 CARDS = "cards.json"
+INPUT = "input"
 SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
 # Once a list lands, it's the one fzf shows, and the cursor, which fzf left on its row, goes to that
 # row's item in it. A search's rows aren't ours to know.
@@ -81,41 +84,49 @@ def show() -> int:
     from switchboard import attention
 
     folder = tempfile.mkdtemp(prefix="switchboard-")
-    # Taken before _draw() picks this process's theme, so that each reload finds it again.
-    env = {**os.environ, "FZF_API_KEY": os.urandom(16).hex(), FOLDER: folder}
-    try:
-        current = attention.current_session() or ""
-        # As though fzf showed only the current session's row, so that the first list keeps the
-        # cursor on it.
-        Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
-        blur = shlex.join([*picker.command(), "__blur", pane])
-        # A pinned window's hook opens it with no tag, and tmux-resurrect types it into a shell.
-        run.tmux(
-            ("set-option", "-p", "-o", "-q", "-t", pane, tmux.SIDEBAR, STARTING),
-            ("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"),
-        )
-        while True:
-            _draw(folder, current)
-            result = subprocess.run(
-                ["fzf", *fzf_args(folder)],
-                input=rows(folder),
-                stdout=subprocess.PIPE,
-                env={**env, LAUNCHED: os.environ[theme.PICKED]},
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
-            if result.returncode != RESTART:
-                break
-    finally:
+    # As though fzf showed only the current session's row, so that the first list keeps the cursor
+    # on it.
+    current = attention.current_session() or ""
+    Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
+    blur = shlex.join([*picker.command(), "__blur", pane])
+    # A pinned window's hook opens it with no tag, and tmux-resurrect types it into a shell.
+    run.tmux(
+        ("set-option", "-p", "-o", "-q", "-t", pane, tmux.SIDEBAR, STARTING),
+        ("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"),
+    )
+    return _start(folder, current, os.urandom(16).hex())
+
+
+def _start(folder: str, current: str, key: str) -> int:
+    """Draws the list from the last shared model and becomes fzf, so that no Python stays behind
+    it. fzf ends the sidebar with `__done`, or becomes `__restart` to start it again."""
+    _draw(folder, current, snapshot.saved())
+    source = Path(folder, INPUT)
+    source.write_text(rows(folder), encoding="utf-8")
+    # Without the theme _draw() picked, so that each reload finds it again.
+    env = {name: value for name, value in os.environ.items() if name != theme.PICKED}
+    env.update({"FZF_API_KEY": key, FOLDER: folder, LAUNCHED: os.environ[theme.PICKED]})
+    return become(["fzf", *fzf_args(folder)], env, str(source))
+
+
+def become(argv: list[str], env: dict[str, str], source: str) -> int:
+    """Replaces this process with `argv`, reading `source`."""
+    fd = os.open(source, os.O_RDONLY)
+    os.dup2(fd, 0)
+    os.close(fd)
+    os.execvpe(argv[0], argv, env)
+
+
+def done(folder: str) -> None:
+    """fzf's last act as the sidebar ends: its pane drops its tag and hook, and its folder goes."""
+    pane = os.environ.get("TMUX_PANE", "")
+    if pane:
         run.tmux(
             ("set-option", "-p", "-u", "-t", pane, tmux.SIDEBAR),
             ("set-hook", "-p", "-u", "-t", pane, BLUR),
         )
+    if folder:
         shutil.rmtree(folder, ignore_errors=True)
-    if result.returncode not in (0, 1, 130):
-        raise picker.PickerError(f"fzf exited with status {result.returncode}")
-    return result.returncode
 
 
 def toggle(pane: str) -> None:
@@ -212,6 +223,7 @@ def fzf_args(folder: str) -> list[str]:
     switch = shlex.join([*picker.command(), "__switch"])
     listen = shlex.join([*picker.command(), "__listen"])
     again = shlex.join([*picker.command(), "__rows0", folder])
+    done = shlex.join([*picker.command(), "__done", folder])
     return [
         *picker.list_args(folder, None, KEYS, ("", ""), "ignore", read0=True, held=HELD),
         "--highlight-line",
@@ -224,6 +236,8 @@ def fzf_args(folder: str) -> list[str]:
         f"resize:reload:{again}",
         "--bind",
         f"enter,double-click:transform:{switch} {{1}} {{2}}",
+        "--bind",
+        f"ctrl-c:execute-silent({done})+abort",
     ]
 
 
@@ -233,7 +247,12 @@ def listen() -> None:
         os.environ.get(name, "") for name in ("TMUX_PANE", "FZF_PORT", "FZF_API_KEY")
     )
     if pane and port:
-        run.tmux(("set-option", "-p", "-t", pane, tmux.SIDEBAR, f"{port} {key}"))
+        # A change while the sidebar started could have shared a model it missed.
+        share = shlex.join([*picker.command(), "__share"])
+        run.tmux(
+            ("set-option", "-p", "-t", pane, tmux.SIDEBAR, f"{port} {key}"),
+            ("run-shell", "-b", share),
+        )
 
 
 def switch(session: str, pane: str) -> str:
@@ -485,8 +504,8 @@ def restarts(launched: str, now: str) -> bool:
 
 
 def restart(folder: str) -> int:
-    """fzf's last act before the sidebar starts it again: the cursor's item becomes the list fzf
-    shows, as at the first draw, so that the new fzf's cursor lands on it."""
+    """What fzf becomes to start the sidebar again: the cursor's item becomes the list fzf shows,
+    as at the first draw, so that the new fzf's cursor lands on it, and its folds stay."""
     at = _cursor()
     try:
         old = json.loads(Path(folder, SHOWN).read_text(encoding="utf-8")) if folder else []
@@ -494,7 +513,11 @@ def restart(folder: str) -> int:
         old = []
     if 0 < at <= len(old):
         Path(folder, SHOWN).write_text(json.dumps(old[at - 1 : at]), encoding="utf-8")
-    return RESTART
+    if not folder:
+        return 1
+    from switchboard import attention
+
+    return _start(folder, attention.current_session() or "", os.environ.get("FZF_API_KEY", ""))
 
 
 def _post(port: str, key: str, action: str) -> None:
@@ -514,7 +537,7 @@ def _draw(folder: str, current: str, shared: str = "") -> None:
 
     os.environ[theme.PICKED] = theme.detect()
     found = snapshot.load(shared) if shared else None
-    found = model.load() if found is None else model.ordered(found)
+    found = model.load(git_status=False) if found is None else model.ordered(found)
     picker.store(folder, found, current, compact=True)
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
     shown = cards.build((agent for row in every for agent in row.agents), current)

@@ -56,12 +56,12 @@ class Model:
     other: tuple[Row, ...] = ()
 
 
-def load() -> Model:
+def load(git_status: bool = True) -> Model:
     """Every session, in the user's own order."""
     sessions = tmux.sessions()
     if not sessions:
         return Model()
-    return ordered(build(sessions, tmux.panes(), projects.load()))
+    return ordered(build(sessions, tmux.panes(), projects.load(), git_status))
 
 
 def ordered(found: Model) -> Model:
