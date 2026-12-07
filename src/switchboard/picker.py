@@ -5,6 +5,9 @@ Each fzf line is `session<TAB>pane<TAB>group<TAB>display`, with only the display
 where picking the line lands: an agent row's own, a worktree row's most urgent agent's, or none. A
 repo header has no session. Folding reloads the lines from a cache in a temporary folder, so it
 never re-runs git.
+
+The current session's row wears a band, a background painted into its line across the list's
+width, which fzf keeps under its own lighter cursor band: the strong one marks where you are.
 """
 
 from __future__ import annotations
@@ -42,7 +45,9 @@ BACK_KEYS = "search()+hide-input+rebind({})"
 HINT = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINT = "↑/↓ move · tab fold · ↵ switch · esc back"
 LOOK = ("--layout=reverse", "--height=100%", "--border=none", "--margin=0", "--padding=0")
-PREVIEW = "right,60%,border-left,noinfo"
+SHARE = 60  # the preview's percent of the width
+PREVIEW = f"right,{SHARE}%,border-left,noinfo"
+EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
 
 DOT, DOT_FILL = "\ueabc", "\uf111"  # nf-cod-circle, nf-fa-circle
 OPEN, SHUT = "\uf0d7", "\uf0da"  # nf-fa-caret_down, nf-fa-caret_right
@@ -54,8 +59,10 @@ SUMMED = (ps.NEEDS, ps.DONE, ps.WORKING)
 TEXT, BOLD, DIM, LINE = "text", "bold text", "subtext0", "overlay1"
 GROUP = "bold mauve"
 MUTED, CURRENT = "dim overlay0", "bold green"
-WIDTH, NARROW = 40, 22
-NARROW_TITLE = NARROW + 2  # a shut header with its dot as wide as a worktree row
+BAND, CURSOR = "surface0", "cursor"
+RESET = "\033[0m"
+WIDTH, NARROW = 40, 24
+NARROW_TITLE = NARROW  # a shut header with its dot as wide as a worktree row
 APART = "\t"  # a compact line's dot is a field of its own, which the sidebar places
 FILL = "\x1f"  # a compact line's rule, which the sidebar draws to its edge
 RULED = "─"
@@ -85,7 +92,7 @@ def pick() -> int:
     # The preview, which fzf runs, inherits it.
     os.environ[theme.PICKED] = theme.detect()
     found = model.load()
-    groups = render(found, current)
+    groups = render(found, current, across=list_width())
     view = roster.remembered()
     folder = tempfile.mkdtemp(prefix="switchboard-")
     try:
@@ -173,6 +180,7 @@ def list_args(
         *LOOK,
         "--no-info",
         "--prompt=> ",
+        f"--color=bg+:{theme.hexed(CURSOR)}",
         "--no-input",
         "--bind",
         keys,
@@ -194,12 +202,32 @@ def list_args(
     return args
 
 
+def list_width() -> int:
+    """The columns of the picker's list that a line fills, beside the preview."""
+    columns = shutil.get_terminal_size().columns
+    return columns - columns * SHARE // 100 - EDGE
+
+
+def widen(display: str, width: int) -> str:
+    """`display`, its band reaching `width` columns if it has one."""
+    if not display.startswith(f"\033[{theme.background(BAND)}m"):
+        return display
+    space = " " * (width - len(plain(display)))
+    return f"{display.removesuffix(RESET)}{space}{RESET}"
+
+
+def _banded(display: str) -> str:
+    """`display` on the band, which every reset in it sets again."""
+    band = f"\033[{theme.background(BAND)}m"
+    return f"{band}{display.replace(RESET, RESET + band)}{RESET}"
+
+
 def back(hint: str, held: str = HELD) -> str:
     """The actions that leave a search."""
     return f"{BACK_KEYS.format(held)}{_change_header(hint)}"
 
 
-def render(found: Model, current: str, compact: bool = False) -> list[Group]:
+def render(found: Model, current: str, compact: bool = False, across: int = 0) -> list[Group]:
     """Each fold's title, its header open and shut, and its lines: the repos, under a divider for
     each config group when any repo has one, then "other". A group's divider is a fold of its own,
     with no lines, whose index its repos' folds carry as `parent`, and folding it hides them all.
@@ -207,20 +235,24 @@ def render(found: Model, current: str, compact: bool = False) -> list[Group]:
     and ends the last group with a plain rule, the next fold's `above`. It has no agent lines,
     counts or git status, and cuts long names short. Its shut header shows the fold's
     most urgent dot instead, so that a fold never hides one. Its dots come after `APART`, and its
-    rules are a `FILL`, for the sidebar to place and draw."""
+    rules are a `FILL`, for the sidebar to place and draw, and it fills the current session's
+    band too. Otherwise the band fills `across` columns."""
     folds = _folds(found)
     every = [row for fold in folds for row in fold.rows]
     width = min(NARROW if compact else WIDTH, max((len(_name(row)) for row in every), default=0))
     status_width = 0 if compact else max((len(_status(row)) for row in every), default=0)
     nested = not compact and any(fold.group for fold in folds)
-    span = 4 + width + (2 + status_width if status_width else 0) + 3
+    span = 2 + width + (2 + status_width if status_width else 0) + 3
     span = span if compact else max(span + (len(INDENT) if nested else 0), WIDTH)
     groups: list[Group] = []
     for index, fold in enumerate(folds):
         indent = INDENT if nested and fold.parent is not None else ""
         body = []
         for row in fold.rows:
-            display = indent + _worktree(row, current, width, status_width, compact)
+            display = _worktree(row, current, width, status_width, compact)
+            if row.session.name == current:
+                display = widen(_banded(display), across - len(indent))
+            display = indent + display
             target = row.target
             body.append(_line(row.session.name, target.id if target else "", index, display))
             body += [
@@ -406,17 +438,17 @@ def _header(caret: str, title: str, counts: Mapping[str, int], style: str = BOLD
 
 
 def _worktree(row: Row, current: str, width: int, status_width: int, compact: bool = False) -> str:
-    mark = sgr(CURRENT, HERE) if row.session.name == current else " "
+    here = row.session.name == current
     state = row.state
     icon = sgr(SGR[state], ICON[state]) if state else ""
     status = _status(row) if status_width else ""
     column = sgr(DIM, status) + " " * (status_width - len(status)) if status else " " * status_width
     gap = "  " if status_width else ""
     text = _cut(_name(row), width) if compact else _name(row)
-    name = sgr(TEXT, text) + " " * (width - len(text))
+    name = sgr(BOLD if here else TEXT, text) + " " * (width - len(text))
     apart = APART if compact and icon else ""
     space = " " if compact else "  "
-    return f"{sgr(LINE, '│')} {mark} {name}{gap}{column}{space}{apart}{icon}".rstrip()
+    return f"{sgr(LINE, '│')} {name}{gap}{column}{space}{apart}{icon}".rstrip()
 
 
 def _status(row: Row) -> str:
@@ -428,7 +460,7 @@ def _status(row: Row) -> str:
 
 
 def _agent(agent: Pane, last: bool) -> str:
-    tree = sgr(LINE, f"│   {'└' if last else '├'}")
+    tree = sgr(LINE, f"│ {'└' if last else '├'}")
     return f"{tree} {sgr(SGR[agent.state], ICON[agent.state])} {sgr(DIM, describe(agent))}"
 
 
@@ -453,7 +485,7 @@ def _line(session: str, pane: str, group: int, display: str) -> str:
 
 
 def sgr(style: str, text: str) -> str:
-    return f"\033[{theme.sgr(style)}m{text}\033[0m"
+    return f"\033[{theme.sgr(style)}m{text}{RESET}"
 
 
 def command() -> list[str]:

@@ -112,20 +112,26 @@ def edged(text: str, dot: str, width: int = WIDTH) -> str:
 
 LISTED = [
     ("", "", "0", f"{OPEN} gadget"),
-    ("gadget", "%3", "0", "│   main    ", FILL),
+    ("gadget", "%3", "0", "│ main    ", FILL),
     ("", "", "1", f"{OPEN} W tools/widget"),
-    ("w/main", "%1", "1", f"│ {HERE} main    ", FILL),
-    ("w/feat/x", "%1", "1", "│   feat/x  ", FILL),
-    ("w/zed", "", "1", "│   zed"),
+    ("w/main", "%1", "1", "│ main    ", FILL),
+    ("w/feat/x", "%1", "1", "│ feat/x  ", FILL),
+    ("w/zed", "", "1", "│ zed"),
     ("", "", "2", f"{OPEN} other"),
-    ("scratch", "%9", "2", "│   scratch ", DOT),
-    ("home", "", "2", "│   home"),
+    ("scratch", "%9", "2", "│ scratch ", DOT),
+    ("home", "", "2", "│ home"),
 ]
 
 
 def compact(width: int = WIDTH) -> list[tuple[str, ...]]:
-    """The compact list as the sidebar shows it in `width` columns."""
-    return [(*item[:3], edged(*item[3:], width)) if item[4:] else item for item in LISTED]
+    """The compact list as the sidebar shows it in `width` columns, the current session's band
+    across the last."""
+    return [
+        (*item[:3], edged(*item[3:], width) + (" " if item[0] == "w/main" else ""))
+        if item[4:]
+        else item
+        for item in LISTED
+    ]
 
 
 COMPACT = compact()
@@ -173,10 +179,9 @@ def test_the_compact_list_has_worktrees_and_their_dots_only():
     assert [group["title"] for group in groups] == ["gadget", "tools/widget", "other"]
     lines = [line.split("\t")[3:] for line in picker.lines(groups)]
     assert lines[0] == [f"{esc(TEXT, OPEN)} {esc(f'1;{TEXT}', 'gadget')}"]
-    assert lines[3][0].startswith(
-        f"{esc(OVERLAY, '│')} {esc(f'1;{GREEN}', HERE)} {esc(TEXT, 'main')}"
-    )
-    assert lines[3][1] == esc(RED, FILL)
+    band = "\x1b[48;2;54;58;79m"
+    assert lines[3][0] == f"{band}{esc(OVERLAY, '│')}{band} {esc(f'1;{TEXT}', 'main')}{band}    "
+    assert lines[3][1] == f"{esc(RED, FILL)}{band}\x1b[0m"
     assert lines[4][1] == esc(PEACH, FILL)
     assert lines[7][1] == esc(GREEN, DOT)
 
@@ -187,8 +192,8 @@ def test_the_compact_list_cuts_long_names_short_to_keep_the_dots():
         (Repo("/w", "w", "main", (worktree("w/long", long, "/w", (1, "lead", "done")),)),)
     )
     shown = fields(picker.lines(picker.render(found, "", compact=True)))[1][3:]
-    assert shown == (f"│   {long[: picker.NARROW - 1]}… ", FILL)
-    assert fields(picker.lines(picker.render(found, "")))[1][3].startswith(f"│   {long}  ")
+    assert shown == (f"│ {long[: picker.NARROW - 1]}… ", FILL)
+    assert fields(picker.lines(picker.render(found, "")))[1][3].startswith(f"│ {long}  ")
 
 
 def test_the_picker_keeps_its_full_list():
@@ -257,7 +262,8 @@ def test_keys_and_look(inside):
         assert arg in args
     assert "--read0" in args
     assert "--listen=127.0.0.1:0" in args
-    assert not [arg for arg in args if arg.startswith(("--preview", "--color"))]
+    assert not [arg for arg in args if arg.startswith("--preview")]
+    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#2d3145"]
     keys = bindings(args)
     assert args[args.index(sidebar.KEYS) - 1] == "--bind"
     assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
@@ -291,9 +297,9 @@ def test_the_current_line_is_highlighted_across_and_each_dot_keeps_off_its_edge(
     call = opened(stubs)
     assert "--highlight-line" in call["args"]
     shown = [item[3] for item in fields(items(call["stdin"]))]
-    assert shown[3] == f"│ {HERE} main{' ' * 19}{FILL}"
-    dotted = [text for text in shown if text.endswith((FILL, DOT))]
-    assert [len(text) for text in dotted] == [WIDTH - 1] * 4
+    assert shown[3] == f"│ main{' ' * 21}{FILL} "
+    dotted = [text for text in shown if text.rstrip().endswith((FILL, DOT))]
+    assert [len(text) for text in dotted] == [WIDTH - 1, WIDTH, WIDTH - 1, WIDTH - 1]
 
 
 def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(tmp_path, sized):
@@ -301,7 +307,7 @@ def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(t
     row = worktree("w/long", "feat/" + long, "/w", (1, "lead", "done"))
     groups = picker.render(Model((Repo("/w", long, "main", (row,)),)), "", compact=True)
     (tmp_path / picker.MODEL).write_text(json.dumps(groups))
-    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│   feat/{long[:16]}… {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│ feat/{long[:18]}… {FILL}"
     (tmp_path / picker.FOLDED).write_text("[0]")
     assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:23]}… {FILL}"
 
@@ -391,8 +397,8 @@ def test_a_fold_or_a_resize_fits_the_stack_again(stubs, monkeypatch, sized, tmp_
         ("", "", cards.GAP, "─" * 19),
         ("gadget", "%3", "", "✓ gadget · claude\n  done"),
     ]
-    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│   main", FILL, 41)
-    assert fields(items(sh(resize, FZF_COLUMNS="16")))[1][3] == f"│   main    {FILL}"
+    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│ main", FILL, 41)
+    assert fields(items(sh(resize, FZF_COLUMNS="14")))[1][3] == f"│ main    {FILL}"
 
 
 def test_tab_folds_through_the_hidden_commands_and_reloads_nul_separated_items(tmp_path, sized):
@@ -524,7 +530,10 @@ def test_on_exit_it_unsets_its_pane_option_and_removes_its_folder(inside, tmp_pa
     stubs = inside
     stubs.fzf.reply(code=130)
     cli.main(["sidebar"])
-    assert stubs.tmux.calls()[-1] == ["set-option", "-p", "-u", "-t", PANE, "@switchboard-sidebar"]
+    assert stubs.tmux.calls()[-1] == [
+        *("set-option", "-p", "-u", "-t", PANE, "@switchboard-sidebar", ";"),
+        *("set-hook", "-p", "-u", "-t", PANE, "pane-focus-out"),
+    ]
     assert not list(tmp_path.glob("switchboard-*"))
 
 
@@ -577,9 +586,9 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
     out = sidebar.redraw(str(folder))
     assert fields(items(out)) == [
         ("", "", "0", f"{OPEN} alpha"),
-        ("alpha", "%1", "0", edged(f"│ {HERE} main", FILL)),
+        ("alpha", "%1", "0", edged("│ main", FILL) + " "),
         ("", "", "1", f"{OPEN} gadget"),
-        ("gadget", "%3", "1", edged("│   main", FILL)),
+        ("gadget", "%3", "1", edged("│ main", FILL)),
         ("", "", "2", edged(f"{SHUT} W tools/widget", FILL)),
         gap(20 - 5 - 5),
         GADGET,
@@ -722,6 +731,63 @@ with open({seen!r}, "w") as f:
     f.write(out.stdout + out.stderr)
 sys.exit(130)
 """
+
+
+def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
+    inside.fzf.reply(code=130)
+    cli.main(["sidebar"])
+    calls = inside.tmux.calls()
+    (hook,) = [call for call in calls if call[:1] == ["set-hook"] and "-u" not in call]
+    assert hook[:5] == ["set-hook", "-p", "-t", PANE, "pane-focus-out"]
+    command = shlex.split(hook[5])
+    assert command[:2] == ["run-shell", "-b"]
+    assert shlex.split(command[2]) == [*SELF, "__blur", PANE]
+
+
+def test_blur_asks_the_pane_s_fzf_to_park_its_cursor(stubs, listener):
+    stubs.tmux.answer("show-options", stdout=f"{listener.port} k3y\n")
+    assert cli.main(["__blur", PANE]) == 0
+    assert stubs.tmux.calls() == [["show-options", "-p", "-v", "-t", PANE, "@switchboard-sidebar"]]
+    (request,) = listener.requests(1)
+    assert b"x-api-key: k3y\r\n" in request
+    body = request.decode().partition("\r\n\r\n")[2]
+    assert shlex.split(body.removeprefix("transform:")) == [*SELF, "__park"]
+
+
+@pytest.mark.parametrize("tag", [sidebar.STARTING, ""])
+def test_blur_before_fzf_listens_does_nothing(stubs, tag):
+    stubs.tmux.answer("show-options", stdout=f"{tag}\n")
+    sidebar.blur(PANE)
+    assert len(stubs.tmux.calls()) == 1
+
+
+def test_park_puts_the_cursor_on_the_current_session_s_row(folder, monkeypatch):
+    poked(monkeypatch, folder, sessions(("z", 3, "idle"), *TWO), 1)
+    land(folder, 1)
+    assert sh(shlex.join([*SELF, "__park"]), SWITCHBOARD_SIDEBAR=folder, FZF_POS="4") == "pos(3)"
+
+
+def test_park_puts_the_cursor_on_the_header_of_a_folded_current_session(folder, monkeypatch):
+    poked(monkeypatch, folder, sessions(*TWO), 1)
+    land(folder, 1)
+    picker.fold(folder, "0")
+    sidebar.rows(folder)
+    land(folder, 1)
+    monkeypatch.setenv("FZF_POS", "3")
+    assert sidebar.park(folder) == "pos(1)"
+
+
+def test_park_leaves_a_search_and_a_missing_session_alone(folder, monkeypatch):
+    poked(monkeypatch, folder, sessions(*TWO), 1)
+    land(folder, 1)
+    monkeypatch.setenv("FZF_QUERY", "b")
+    monkeypatch.setenv("FZF_INPUT_STATE", "enabled")
+    assert sidebar.park(folder) == ""
+    monkeypatch.delenv("FZF_INPUT_STATE")
+    assert sidebar.park(folder) == "pos(2)"
+    monkeypatch.setattr(attention, "current_session", lambda: "gone")
+    assert sidebar.park(folder) == ""
+    assert sidebar.park("") == ""
 
 
 def test_the_first_draw_puts_the_cursor_on_the_current_session(inside, tmp_path):
