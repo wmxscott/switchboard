@@ -30,7 +30,7 @@ SELF = [sys.executable, "-m", "switchboard"]
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, OVERLAY = "38;2;202;211;245", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
-BACK = "search()+hide-input+rebind(j,k,g,G,/,q,[,])"
+BACK = "search()+hide-input+rebind(j,k,J,K,g,G,/,q,[,])"
 VIEWING = [
     *("display-message", "-p", "-t", PANE, "#{window_id}\t#{@switchboard-view}", ";"),
     *("list-clients", "-F", "#{client_name}\t#{window_id}"),
@@ -260,7 +260,7 @@ def test_keys_and_look(inside):
     assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
     assert args[args.index(sidebar.KEYS) - 1] == "--bind"
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
+    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
     assert shlex.split(keys["start"].removeprefix("execute-silent:")) == [*SELF, "__listen"]
     enter = shlex.split(keys["enter,double-click"].removeprefix("transform:"))
     assert enter == [*SELF, "__switch", "{1}", "{2}"]
@@ -326,14 +326,14 @@ def test_g_and_shift_g_jump_to_either_end_and_a_search_types_them():
     when there are no cards."""
     assert {"g:first", "G:last"} <= set(sidebar.KEYS.split(","))
     keys = bindings(sidebar.fzf_args("/f"))
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
+    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
     assert sh(keys["esc"].removeprefix("transform:"), FZF_INPUT_STATE="enabled") == BACK
 
 
 def test_the_pickers_search_still_holds_only_its_own_keys():
     keys = bindings(picker.fzf_args("/f", None))
-    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,/,q,[,])+")
-    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q,[,])"
+    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,J,K,/,q,[,])+")
+    assert picker.back("") == "search()+hide-input+rebind(j,k,J,K,/,q,[,])"
 
 
 def test_with_no_cards_the_sidebar_is_the_list_alone(inside, monkeypatch):
@@ -513,7 +513,8 @@ def test_fzf_gets_an_api_key_the_folder_and_the_theme_it_starts_in(inside, monke
     assert re.fullmatch("[0-9a-f]{32}", found["env"]["FZF_API_KEY"])
     assert found["cache"] == sorted(
         [
-            *(sidebar.CARDS, picker.FOLDED, picker.MODEL, sidebar.SHOWN, sidebar.NEXT),
+            *(sidebar.CARDS, picker.FOLDED, picker.MODEL, picker.SOURCE, sidebar.SHOWN),
+            sidebar.NEXT,
             *(sidebar.MOVES, roster.VIEW, sidebar.VIEWERS),
         ]
     )
@@ -1371,3 +1372,29 @@ def test_a_groups_divider_and_the_closing_rule_reach_the_edge(tmp_path, sized):
         "0",
         f"{SHUT} T tools " + "─" * (WIDTH - 1 - 12) + f" {FILL}",
     )
+
+
+def test_shift_j_moves_the_highlighted_repo_and_reloads_from_the_cache(
+    stubs, monkeypatch, sized, tmp_path
+):
+    """fzf's side, done by hand: J on the first header, then the reload it asks for, whose load
+    binding keeps the cursor on the repo."""
+    monkeypatch.setattr(model, "load", fixture)
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    before = fields(items(sidebar.redraw(str(tmp_path))))
+    heads = [item[3] for item in before if item[0] == "" and item[2].isdecimal()]
+    move = bindings(sidebar.fzf_args(str(tmp_path)))["J"].removeprefix("transform:")
+    assert shlex.split(move) == [*SELF, "__move0", str(tmp_path), "1"]
+    actions = sh(move, FZF_POS="1", FZF_INPUT_STATE="hidden").strip()
+    assert shlex.split(actions.removeprefix("reload:")) == [*SELF, "__rows0", str(tmp_path)]
+    after = fields(items(sh(actions.removeprefix("reload:"))))
+    moved = [item[3] for item in after if item[0] == "" and item[2].isdecimal()]
+    assert moved[:2] == heads[1::-1]
+    assert sidebar._key("\t".join(after[0]), picker.cached(str(tmp_path))[0])[0] == sidebar.HEAD
+
+
+def test_the_sidebar_s_search_holds_j_and_k_capitals_too():
+    keys = bindings(sidebar.fzf_args("/f"))
+    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
+    assert shlex.split(keys["K"].removeprefix("transform:")) == [*SELF, "__move0", "/f", "-1"]

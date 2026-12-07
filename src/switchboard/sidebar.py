@@ -43,7 +43,7 @@ LAUNCHED = theme.LAUNCHED
 RESTART = 75
 STEP = f"[ {{3}} = {cards.GAP} -o {{3}} = {picker.RULE} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
-HELD = "j,k,g,G,/,q,[,]"
+HELD = "j,k,J,K,g,G,/,q,[,]"
 HOST = "127.0.0.1"
 TIMEOUT = 0.2
 COLUMNS = 32
@@ -442,15 +442,7 @@ def _draw(folder: str, current: str) -> None:
 
     os.environ[theme.PICKED] = theme.detect()
     found = model.load()
-    groups = picker.render(found, current, compact=True)
-    try:
-        before, folded = picker.cached(folder)
-    except OSError:
-        before, folded = [], set()
-    shut = {before[index]["title"] for index in folded if index < len(before)}
-    folded = {index for index, group in enumerate(groups) if group["title"] in shut}
-    Path(folder, picker.MODEL).write_text(json.dumps(groups), encoding="utf-8")
-    Path(folder, picker.FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
+    picker.store(folder, found, current, compact=True)
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
     shown = cards.build((agent for row in every for agent in row.agents), current)
     saved = {

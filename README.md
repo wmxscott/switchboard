@@ -17,7 +17,7 @@ State lives in tmux pane options on each agent's pane. There's no daemon, no pol
 ## The picker
 
 ```
-[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close
+[/] view · j/k move · J/K reorder · / search · tab fold · ↵ switch · q/esc close
 
 ▸ gadget  1 done
 ▾ widget  1 needs you · 1 working
@@ -36,7 +36,7 @@ The picker draws its icons from a [Nerd Font](https://www.nerdfonts.com): the sk
 - **Group dividers** head the repos of each [group](#project-labels) in your config, such as `▾ 🔧 tools  1 done ───`, with the group's counts. The group's repos sit indented under it, and Tab on the divider folds them all. Without any groups in the config, there are no dividers.
 - **Worktree rows** show the branch (in "other", the session's name), its git status and the most urgent agent's state. `~2` is two uncommitted changes, and `↑3` is three commits not pushed. The session you're in wears a grey band across its row, and the cursor starts there. The cursor wears the same grey, marked by fzf's pointer.
 - **Agent rows** sit under their worktree, in a softer colour, each starting with its state's dot. Each names the agent by its label, `claude`, `codex` or `pi`, or `teammate` for an agent-team teammate in its own pane, then the window it's in. Enter on one lands on its pane.
-- **Order:** groups in the config's order, each with its repos alphabetically, then repos in no group alphabetically, then "other" for sessions outside any repo. Within a repo, the default branch comes first, then the rest alphabetically.
+- **Order:** [your own](#your-own-order), where you've set one. Otherwise, groups in the config's order, each with its repos alphabetically, then repos in no group alphabetically, then "other" for sessions outside any repo. Within a repo, the default branch comes first, then the rest alphabetically, and within a worktree, agents by window and pane.
 - **The preview** on the right shows the session's group, if it has one, its folder, its windows with an agent's icon on the window that holds it, and the last lines of the pane Enter [lands on](#where-enter-lands), or of its active pane when it has no agents. So you can see what an agent is asking before you switch. On a repo header, it shows the repo's sessions and their agents, and on a group divider, its repos and theirs.
 
 Git status is read for every worktree at once, with a one-second limit. A slow or broken repo shows no status rather than holding up the list.
@@ -51,8 +51,9 @@ The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mo
 |---|---|
 | `j` / `k` | Move |
 | `[` / `]` | Switch between the tree and [the agent view](#the-agent-view) |
-| `/` | Search. After that, `j`, `k`, `q`, `[` and `]` type letters, and the arrow keys move |
+| `/` | Search. After that, `j`, `k`, `J`, `K`, `q`, `[` and `]` type letters, and the arrow keys move |
 | Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group. In the agent view, nothing |
+| `J` / `K` | Move the highlighted group, repo, worktree or agent down or up. See [your own order](#your-own-order). In the agent view, nothing |
 | Enter | Switch to the highlighted session, onto the pane of [one of its agents](#where-enter-lands). On an agent row, onto that agent's pane. On a repo header, nothing |
 | `q` / Esc | Close. While searching, Esc clears the search and goes back to `j` and `k` |
 
@@ -61,7 +62,7 @@ The header shows the keys that work at the moment, and changes when you search.
 ### The agent view
 
 ```
-[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close
+[/] view · j/k move · J/K reorder · / search · tab fold · ↵ switch · q/esc close
 
   ● widget/fix-login · claude    asks: keep the old API?
   ● gadget/main · codex          done: refactor the parser
@@ -77,6 +78,26 @@ The header shows the keys that work at the moment, and changes when you search.
 - **The preview** shows the agent's pane, as on an agent row.
 - **With no agents,** it shows `no agents`, and Enter does nothing.
 - **One view everywhere.** The picker and every [sidebar](#the-sidebar) share it: switching in one switches the open sidebars too, and the next picker or sidebar opens in it. It's kept in the global tmux option `@switchboard-view`.
+
+### Your own order
+
+`J` moves the highlighted item down one place, and `K` moves it up. They work in the picker and in [the sidebar](#the-sidebar), and both show the same order, which lasts across restarts and reboots.
+
+| On | Moves it among |
+|---|---|
+| A group divider | The groups |
+| A repo header | The repos of its group, or the repos in no group |
+| A worktree row | Its repo's worktrees, or the sessions in "other" |
+| An agent row (picker only) | Its worktree's agents |
+
+- **The shape stays:** groups first, then repos in no group, then "other", which doesn't move. A repo stays in the group the config gives it.
+- **At either end,** and on anything that can't move, such as the "other" header or a card, `J` and `K` do nothing. They do nothing in [the agent view](#the-agent-view) either, which keeps its own ranking. While searching, they type letters.
+- **New things,** such as a new worktree or a newly started agent, go after the ones you've placed, in the default order.
+- **A session that closes** keeps its place, and comes back there when it opens again.
+- **Every open sidebar** redraws in the new order as soon as you move something.
+- **Enter still lands** on the most urgent agent, whichever is at the top. See [where Enter lands](#where-enter-lands).
+
+The order is kept in `~/.local/state/switchboard/order.json`, which follows `$XDG_STATE_HOME`. Delete it to go back to the default order. Agents are saved by their tmux pane, which only lasts as long as the tmux server, so a new server starts them in the default order again.
 
 ### Where Enter lands
 
@@ -107,7 +128,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **It shows** the picker's list, compact: repo headers, and worktree rows with their state dot. Agents fold into the dot. There are no counts, no git status and no preview, and long names are cut short with `…`. Any [cards](#cards) go under the list.
 - **A folded repo** shows the dot of its most urgent state after its name, so a fold never hides a session that needs you. An open repo's header has no dot.
 - **Groups** get the picker's dividers, drawn across the pane, and a folded group's divider ends in its most urgent dot. Their repos aren't indented here, to leave the columns for names, so a plain rule ends the last group instead.
-- **The keys** are the picker's: `j`/`k`, `[`/`]` to switch views, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g`, `G`, `[` and `]` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
+- **The keys** are the picker's: `j`/`k`, `[`/`]` to switch views, `/` to search, Tab to fold, `J`/`K` to [move](#your-own-order) a group, repo or worktree, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g`, `G`, `J`, `K`, `[` and `]` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
 - **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card, except as [the agent view](#in-the-sidebar) says.
 - **The cursor goes home when you leave.** Once the focus leaves the sidebar's pane, the cursor moves back to the session you're in, so only that session's band shows. Coming back, you start from there. It needs `focus-events` on, as in [tmux setup](#tmux-setup). The agent view and a search keep theirs.
@@ -499,6 +520,7 @@ cp ~/.config/herdr/plugins/config/herdr-projects/projects.toml ~/.config/switchb
 | `SWITCHBOARD_THEME` | The picker's colours: `light`, `dark` or `auto`. `auto`, the default, follows [theme-monitor](https://github.com/wmxscott/theme-monitor)'s trigger file, `$XDG_DATA_HOME/theme-monitor/theme-change.trigger`, else, inside tmux, the mode your terminal reports to tmux (`#{client_theme}`), else macOS's setting, else light. switchboard never sets it itself, so a value you see is one you set |
 | `SWITCHBOARD_SOUND` | The alert's sound file. Empty turns the sound off. By default, macOS's Glass sound. The hook plays it, so set it where Claude Code will see it, such as your shell profile |
 | `XDG_CONFIG_HOME` | Where the [config file](#project-labels) is looked for, instead of `~/.config` |
+| `XDG_STATE_HOME` | Where [your own order](#your-own-order) is kept, instead of `~/.local/state` |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its team configs, which tell a teammate's pane from its lead's. By default, `~/.claude` |
 
 ## How sessions map to worktrees

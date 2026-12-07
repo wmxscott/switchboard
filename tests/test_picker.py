@@ -30,7 +30,7 @@ DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, SUBTEXT, OVERLAY = "38;2;202;211;245", "38;2;165;173;203", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
 BAND = "\x1b[48;2;54;58;79m"
-HINTS = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
+HINTS = "[/] view · j/k move · J/K reorder · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINTS = "↑/↓ move · tab fold · ↵ switch · esc back"
 
 
@@ -309,7 +309,7 @@ def test_keys(picking):
     keys = bindings(args)
     assert args[args.index(KEYS) - 1] == "--bind"
     assert keys["/"] == (
-        f"show-input+clear-query+unbind(j,k,/,q,[,])+change-header:{header(SEARCH_HINTS)}"
+        f"show-input+clear-query+unbind(j,k,J,K,/,q,[,])+change-header:{header(SEARCH_HINTS)}"
     )
     assert keys["enter"] == "transform:[ -n {1} ] && echo accept"
     assert keys["load"] == "pos(5)+unbind(load)"
@@ -383,7 +383,7 @@ def test_no_cursor_binding_without_the_current_session(picking):
 @pytest.mark.parametrize(
     ("state", "out"),
     [
-        ("enabled", f"search()+hide-input+rebind(j,k,/,q,[,])+change-header:{header(HINTS)}"),
+        ("enabled", f"search()+hide-input+rebind(j,k,J,K,/,q,[,])+change-header:{header(HINTS)}"),
         ("hidden", "abort\n"),
     ],
 )
@@ -396,8 +396,8 @@ def test_esc_leaves_a_search_else_closes(monkeypatch, state, out):
 def test_empty_hints_leave_no_header_rows():
     args = picker.list_args("/f", None, KEYS, ("", ""), "abort")
     assert not [arg for arg in args if arg.startswith("--header") or "change-header" in arg]
-    assert bindings(args)["/"] == "show-input+clear-query+unbind(j,k,/,q,[,])"
-    assert picker.back("") == "search()+hide-input+rebind(j,k,/,q,[,])"
+    assert bindings(args)["/"] == "show-input+clear-query+unbind(j,k,J,K,/,q,[,])"
+    assert picker.back("") == "search()+hide-input+rebind(j,k,J,K,/,q,[,])"
 
 
 def test_slash_clears_the_query_once_the_input_shows():
@@ -800,3 +800,143 @@ def test_command_is_the_module_otherwise(monkeypatch, tmp_path, name):
     script.chmod(0o644)
     monkeypatch.setattr(sys, "argv", [str(script)])
     assert picker.command() == [sys.executable, "-m", "switchboard"]
+
+
+SERVER = "/tmp/stub 1"
+
+
+@pytest.fixture
+def moving(tmp_path, monkeypatch, stubs):
+    """A picker's folder holding the fixture, out of a search, inside tmux with no sidebars."""
+    monkeypatch.delenv("FZF_QUERY", raising=False)
+    monkeypatch.delenv("FZF_INPUT_STATE", raising=False)
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    folder = tmp_path / "moving"
+    folder.mkdir()
+    picker.store(str(folder), fixture(), "w/main")
+    return str(folder)
+
+
+def move(folder: str, monkeypatch, at: int, step: int) -> str:
+    monkeypatch.setenv("FZF_POS", str(at))
+    return picker.move(folder, step)
+
+
+def saved() -> dict:
+    return json.loads((Path.home() / ".local/state/switchboard/order.json").read_text())
+
+
+def test_render_names_each_header_and_line_as_an_item():
+    groups = picker.render(fixture(), "w/main")
+    assert [group["item"] for group in groups] == [
+        ["repo", "", "/g/.git"],
+        ["repo", "", "/w/.bare"],
+        ["other"],
+    ]
+    assert groups[1]["items"] == [
+        ["row", "/w/.bare", "/src/w/main"],
+        ["agent", "/src/w/main", "%1"],
+        ["agent", "/src/w/main", "%2"],
+        ["row", "/w/.bare", "/src/w/feat/x"],
+        ["agent", "/src/w/feat/x", "%1"],
+        ["row", "/w/.bare", "/src/w/zed"],
+    ]
+    assert groups[2]["items"][0] == ["row", "other", "scratch"]
+    tools = picker.render(grouped(), "w/main")
+    assert tools[0]["item"] == ["group", "tools"]
+    assert tools[1]["item"] == ["repo", "tools", "/w/.bare"]
+
+
+def test_j_moves_a_repo_down_and_keeps_the_cursor_on_it(moving, monkeypatch):
+    rows = f"reload:{shlex.join([sys.executable, '-m', 'switchboard', '__rows', moving])}"
+    assert move(moving, monkeypatch, 1, 1) == f"pos(8)+{rows}"
+    assert saved() == {"version": 1, "repos": {"": ["/w/.bare", "/g/.git"]}}
+    assert fields(picker.rows(moving).splitlines()) == [
+        *[(s, p, "0", d) for s, p, _, d in RENDERED[3:10]],
+        *[(s, p, "1", d) for s, p, _, d in RENDERED[:3]],
+        *RENDERED[10:],
+    ]
+
+
+def test_k_moves_a_worktree_row_up_with_its_agents(moving, monkeypatch):
+    assert move(moving, monkeypatch, 8, -1).startswith("pos(5)+reload:")
+    assert saved()["rows"] == {"/w/.bare": ["/src/w/feat/x", "/src/w/main", "/src/w/zed"]}
+    assert fields(picker.rows(moving).splitlines())[4:10] == [
+        *RENDERED[7:9],
+        *RENDERED[4:7],
+        RENDERED[9],
+    ]
+
+
+def test_j_moves_an_agent_within_its_row(moving, monkeypatch):
+    assert move(moving, monkeypatch, 6, 1).startswith("pos(7)+reload:")
+    assert saved()["agents"] == {SERVER: {"/src/w/main": ["%2", "%1"]}}
+    assert [line[1] for line in fields(picker.rows(moving).splitlines())[4:7]] == [
+        "%1",
+        "%2",
+        "%1",
+    ]
+
+
+@pytest.mark.parametrize(("at", "step"), [(1, -1), (11, 1), (13, -1), (0, 1), (99, 1)])
+def test_a_move_at_an_end_or_off_the_list_does_nothing(moving, monkeypatch, at, step):
+    assert move(moving, monkeypatch, at, step) == ""
+    assert not (Path.home() / ".local/state/switchboard/order.json").exists()
+
+
+def test_a_move_while_searching_does_nothing(moving, monkeypatch):
+    monkeypatch.setenv("FZF_INPUT_STATE", "enabled")
+    assert move(moving, monkeypatch, 1, 1) == ""
+
+
+def test_a_folded_repo_moves_and_stays_folded(moving, monkeypatch):
+    picker.fold(moving, "0")
+    assert move(moving, monkeypatch, 1, 1).startswith("pos(8)+reload:")
+    assert fields(picker.rows(moving).splitlines())[7] == ("", "", "1", f"{SHUT} gadget  1 done")
+
+
+def test_a_move_redraws_every_other_sidebar(moving, monkeypatch, stubs):
+    from switchboard import sidebar
+
+    poked = []
+    monkeypatch.setattr(sidebar, "poke", poked.extend)
+    monkeypatch.setenv("TMUX_PANE", "%5")
+    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\n"
+    stubs.tmux.answer("list-panes", stdout=line.format("%5", "1 own") + line.format("%6", "2 key"))
+    move(moving, monkeypatch, 1, 1)
+    assert poked == ["2 key"]
+
+
+def test_the_picker_and_its_search_hold_j_and_k_capitals(picking):
+    picking.fzf.reply(code=130)
+    cli.main([])
+    keys = bindings(picked(picking)["args"])
+    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,J,K,/,q,[,])")
+    for key, step in (("J", "1"), ("K", "-1")):
+        command = shlex.split(keys[key].removeprefix("transform:"))
+        assert command[3:] == ["__move", picking_folder(picked(picking)["args"]), step]
+
+
+def picking_folder(args: list[str]) -> str:
+    tab = bindings(args)["tab"].removeprefix("transform:")
+    return shlex.split(tab)[4]
+
+
+def test_a_move_in_the_agent_view_does_nothing(moving, monkeypatch):
+    from switchboard import roster
+
+    roster.keep(moving, roster.AGENTS, "w/main")
+    assert move(moving, monkeypatch, 1, 1) == ""
+    assert not (Path.home() / ".local/state/switchboard/order.json").exists()
+
+
+def test_a_move_keeps_the_current_session_s_band_as_wide(moving, monkeypatch):
+    picker.store(moving, fixture(), "w/main", across=60)
+
+    def band() -> str:
+        lines = picker.rows(moving).splitlines()
+        return next(line.split("\t")[3] for line in lines if line.startswith("w/main"))
+
+    before = band()
+    move(moving, monkeypatch, 1, 1)
+    assert band() == before

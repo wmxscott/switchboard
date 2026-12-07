@@ -3,8 +3,9 @@ opened it.
 
 Each fzf line is `session<TAB>pane<TAB>group<TAB>display`, with only the display shown. The pane is
 where picking the line lands: an agent row's own, a worktree row's most urgent agent's, or none. A
-repo header has no session. Folding reloads the lines from a cache in a temporary folder, so it
-never re-runs git.
+repo header has no session. Folding and moving reload the lines from a cache in a temporary folder,
+so they never re-run git. The cache also names the item each line is, in `order`'s terms, which
+`J` and `K` move.
 
 The current session's row wears a band, a background painted into its line across the list's
 width in the colour of fzf's cursor, so that no gap shows when the cursor sits on it. fzf's pointer
@@ -13,8 +14,10 @@ tells the cursor apart.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
+import pickle
 import re
 import shlex
 import shutil
@@ -28,8 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from switchboard import order, run, theme
 from switchboard import panestate as ps
-from switchboard import run, theme
+from switchboard.order import OTHER
 
 if TYPE_CHECKING:
     from switchboard.model import Model, Row
@@ -39,12 +43,12 @@ MIN_FZF = (0, 59)
 RULE = "rule"  # the group field of the rule after the last group, which `j` and `k` step over
 STEP = f"[ {{3}} = {RULE} ] && echo"
 KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),q:abort"
-HELD = "j,k,/,q,[,]"
+HELD = "j,k,J,K,/,q,[,]"
 # fzf drops any change to the query made while its input is hidden, which Esc's transform ends with,
 # so `/` clears the query once the input shows, and Esc only searches for nothing.
 SEARCH_KEYS = "show-input+clear-query+unbind({})"
 BACK_KEYS = "search()+hide-input+rebind({})"
-HINT = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
+HINT = "[/] view · j/k move · J/K reorder · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINT = "↑/↓ move · tab fold · ↵ switch · esc back"
 LOOK = ("--layout=reverse", "--height=100%", "--border=none", "--margin=0", "--padding=0")
 SHARE = 60  # the preview's percent of the width
@@ -71,7 +75,7 @@ RULED = "─"
 INDENT = "  "  # a group's repos in the full list
 STYLES = re.compile(r"\x1b\[[0-9;]*m")
 
-MODEL, FOLDED, AGENTS = "model.json", "folded.json", "agents.json"
+MODEL, FOLDED, AGENTS, SOURCE = "model.json", "folded.json", "agents.json", "source.pickle"
 
 Group = dict[str, Any]
 
@@ -94,11 +98,10 @@ def pick() -> int:
     # The preview, which fzf runs, inherits it.
     os.environ[theme.PICKED] = theme.detect()
     found = model.load()
-    groups = render(found, current, across=list_width())
     view = roster.remembered()
     folder = tempfile.mkdtemp(prefix="switchboard-")
     try:
-        Path(folder, MODEL).write_text(json.dumps(groups), encoding="utf-8")
+        groups = store(folder, found, current, across=list_width())
         agents = roster.saved(roster.entries(found, current))
         Path(folder, AGENTS).write_text(json.dumps(agents), encoding="utf-8")
         roster.keep(folder, view, current)
@@ -174,6 +177,7 @@ def list_args(
     hint, search_hint = hints
     fold = shlex.join([*command(), "__fold0" if read0 else "__fold", folder])
     view = shlex.join([*command(), "__view0" if read0 else "__view", folder])
+    move = shlex.join([*command(), "__move0" if read0 else "__move", folder])
     out = shlex.quote(back(hint, held))
     args = [
         "--ansi",
@@ -198,6 +202,10 @@ def list_args(
         f"tab:transform:{fold} {{3}}",
         "--bind",
         f"[,]:transform:{view}",
+        "--bind",
+        f"J:transform:{move} 1",
+        "--bind",
+        f"K:transform:{move} -1",
     ]
     if at:
         args += ["--bind", f"load:pos({at})+unbind(load)"]
@@ -262,13 +270,17 @@ def render(found: Model, current: str, compact: bool = False, across: int = 0) -
     groups: list[Group] = []
     for index, fold in enumerate(folds):
         indent = INDENT if nested and fold.parent is not None else ""
-        body = []
+        body: list[str] = []
+        items: list[list[str]] = []
         for row in fold.rows:
             display = indent + _worktree(row, current, width, status_width, compact)
             if row.session.name == current:
                 display = widen(_banded(display), across)
             target = row.target
             body.append(_line(row.session.name, target.id if target else "", index, display))
+            key = order.row_key(row)
+            items.append(["row", fold.key, key])
+            items += [["agent", key, agent.id] for agent in (() if compact else row.agents)]
             body += [
                 _line(
                     row.session.name,
@@ -295,6 +307,8 @@ def render(found: Model, current: str, compact: bool = False, across: int = 0) -
             "open": _line("", "", index, heads[0] + (APART if compact and fold.group else "")),
             "shut": _line("", "", index, heads[1] + dot),
             "rows": body,
+            "item": fold.item,
+            "items": items,
         }
         if fold.parent is not None:
             group["parent"] = fold.parent
@@ -331,6 +345,8 @@ class _Fold:
     parent: int | None = None
     group: bool = False
     above: bool = False
+    item: list[str] = dataclasses.field(default_factory=list)
+    key: str = ""
 
 
 def _folds(found: Model) -> list[_Fold]:
@@ -344,15 +360,18 @@ def _folds(found: Model) -> list[_Fold]:
             section = None
         elif section is None or folds[section].title != f"{group.name}/":
             section = len(folds)
-            folds.append(_Fold(f"{group.name}/", str(group), Counter(), group=True))
+            item = ["group", group.name]
+            folds.append(_Fold(f"{group.name}/", str(group), Counter(), group=True, item=item))
         if section is not None:
             folds[section].counts.update(repo.counts)
         label = repo.label
         name = (label.short if section is not None else str(label)) if label else repo.name
-        folds.append(_Fold(repo.title, name, repo.counts, repo.rows, section))
+        item = ["repo", group.name if group else "", repo.path]
+        fold = _Fold(repo.title, name, repo.counts, repo.rows, section, item=item, key=repo.path)
+        folds.append(fold)
     if found.other:
         counts = Counter(row.state for row in found.other if row.state)
-        folds.append(_Fold("other", "other", counts, found.other))
+        folds.append(_Fold("other", "other", counts, found.other, item=[OTHER], key=OTHER))
     after = next((n for n, fold in enumerate(folds) if fold.group), None)
     if after is not None:
         last = max(n for n, fold in enumerate(folds) if fold.parent is not None)
@@ -362,16 +381,21 @@ def _folds(found: Model) -> list[_Fold]:
 
 
 def lines(groups: Sequence[Group], folded: Iterable[int] = ()) -> Iterator[str]:
+    return (line for line, _ in _walk(groups, folded))
+
+
+def _walk(groups: Sequence[Group], folded: Iterable[int] = ()) -> Iterator[tuple[str, list]]:
+    """Each line fzf shows, with the item it is, or `[]` for a rule."""
     folded = set(folded)
     for index, group in enumerate(groups):
         if group.get("parent") in folded:
             continue
         if "above" in group:
-            yield group["above"]
+            yield group["above"], []
         shut = index in folded
-        yield group["shut" if shut else "open"]
+        yield group["shut" if shut else "open"], group.get("item", [])
         if not shut:
-            yield from group["rows"]
+            yield from zip(group["rows"], group.get("items", ()), strict=False)
 
 
 def cursor(groups: Sequence[Group], session: str, folded: Iterable[int] = ()) -> int | None:
@@ -433,6 +457,65 @@ def fold(folder: str, group: str, read0: bool = False) -> str:
     above = 1 if "above" in groups[index] else 0
     header = 1 + above + sum(1 for _ in lines(groups[:index], folded))
     return f"pos({header})+{reload}"
+
+
+def store(
+    folder: str, found: Model, current: str, compact: bool = False, across: int = 0
+) -> list[Group]:
+    """Renders `found` into `folder`, as `render` does, keeping the folds folded there folded, and
+    keeps what it drew from for a move to draw again."""
+    groups = render(found, current, compact, across)
+    try:
+        before, folded = cached(folder)
+    except (OSError, ValueError):
+        before, folded = [], set()
+    shut = {before[index]["title"] for index in folded if index < len(before)}
+    folded = {index for index, group in enumerate(groups) if group["title"] in shut}
+    Path(folder, MODEL).write_text(json.dumps(groups), encoding="utf-8")
+    Path(folder, FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
+    Path(folder, SOURCE).write_bytes(pickle.dumps((found, current, compact, across)))
+    return groups
+
+
+def move(folder: str, step: int, read0: bool = False) -> str:
+    """Moves the item on the cursor's line `step` places among its siblings, saves the order, and
+    gives the fzf actions that reload the lines with the cursor on it. The sidebar's own load
+    binding keeps its cursor on the item. Every other sidebar redraws. While searching, positions
+    in fzf's list aren't ours to know, so it does nothing, as it does in the agent view, which
+    keeps its own ranking."""
+    from switchboard import roster
+
+    if os.environ.get("FZF_INPUT_STATE") == "enabled" or roster.drawn(folder)[0] == roster.AGENTS:
+        return ""
+    at = os.environ.get("FZF_POS", "")
+    groups, folded = cached(folder)
+    shown = [item for _, item in _walk(groups, folded)]
+    if not (at.isdecimal() and 0 < int(at) <= len(shown) and shown[int(at) - 1]):
+        return ""
+    item = shown[int(at) - 1]
+    found, current, compact, across = pickle.loads(Path(folder, SOURCE).read_bytes())
+    saved, where = order.load(), order.server()
+    moved = order.move(saved, found, tuple(item), step, where)
+    if moved is None:
+        return ""
+    order.save(moved)
+    groups = store(folder, order.apply(found, moved, where), current, compact, across)
+    _poke_others()
+    reload = f"reload:{shlex.join([*command(), '__rows0' if read0 else '__rows', folder])}"
+    if read0:
+        return reload
+    _, folded = cached(folder)
+    shown = [each for _, each in _walk(groups, folded)]
+    return f"pos({shown.index(item) + 1})+{reload}"
+
+
+def _poke_others() -> None:
+    from switchboard import sidebar, tmux
+
+    own = os.environ.get("TMUX_PANE", "")
+    found = [pane.sidebar for pane in tmux.panes() if pane.sidebar and pane.id != own]
+    if found:
+        sidebar.poke(found)
 
 
 def _change_header(hint: str) -> str:

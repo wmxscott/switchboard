@@ -30,7 +30,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_hook(argv[1:])
     if argv[:1] == ["state"]:
         return cmd_state(argv[1:])
-    if argv[:1] in (["__rows"], ["__fold"], ["__fold0"], ["__view"]):
+    if argv[:1] in (["__rows"], ["__fold"], ["__fold0"], ["__view"], ["__move"], ["__move0"]):
         return cmd_picker_reload(argv)
     if argv[:1] == ["__preview"]:
         return cmd_preview(argv[1:])
@@ -134,14 +134,19 @@ def cmd_pick(args) -> int:
 
 
 def cmd_picker_reload(argv: list[str]) -> int:
-    """The picker's own fzf bindings: `__rows <folder>`, `__fold <folder> <group>` and
-    `__view <folder>`, and the sidebar's `__fold0`, which reloads through `__rows0`."""
+    """The picker's own fzf bindings: `__rows <folder>`, `__fold <folder> <group>`, `__view
+    <folder>` and `__move <folder> <step>`, and the sidebar's `__fold0` and `__move0`, which reload
+    through `__rows0`."""
     from switchboard import picker
 
     if argv[0] == "__rows":
         sys.stdout.write(picker.rows(argv[1]))
     elif argv[0] == "__view":
         print(picker.view(argv[1]))
+    elif argv[0] in ("__move", "__move0"):
+        step = argv[2] if len(argv) > 2 else ""
+        if step in ("1", "-1"):
+            print(picker.move(argv[1], int(step), argv[0] == "__move0"))
     else:
         print(picker.fold(argv[1], argv[2], argv[0] == "__fold0"))
     return 0
