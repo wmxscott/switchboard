@@ -895,16 +895,17 @@ def test_a_folded_repo_moves_and_stays_folded(moving, monkeypatch):
     assert fields(picker.rows(moving).splitlines())[7] == ("", "", "1", f"{SHUT} gadget  1 done")
 
 
-def test_a_move_redraws_every_other_sidebar(moving, monkeypatch, stubs):
+def test_a_move_redraws_every_other_sidebar_the_viewed_first(moving, monkeypatch, stubs):
     from switchboard import sidebar
 
     poked = []
-    monkeypatch.setattr(sidebar, "poke", poked.extend)
+    monkeypatch.setattr(sidebar, "poke", lambda endpoints, shared: poked.extend(endpoints))
     monkeypatch.setenv("TMUX_PANE", "%5")
-    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\n"
-    stubs.tmux.answer("list-panes", stdout=line.format("%5", "1 own") + line.format("%6", "2 key"))
+    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\t{}\n"
+    listed = line.format("%5", "1 own", 1) + line.format("%7", "3 away", 0)
+    stubs.tmux.answer("list-panes", stdout=listed + line.format("%6", "2 key", 1))
     move(moving, monkeypatch, 1, 1)
-    assert poked == ["2 key"]
+    assert poked == ["2 key", "3 away"]
 
 
 def test_the_picker_and_its_search_hold_j_and_k_capitals(picking):

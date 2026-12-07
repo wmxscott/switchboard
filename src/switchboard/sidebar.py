@@ -3,10 +3,11 @@ it for each agent elsewhere that needs the user or is done. Enter switches the c
 and the sidebar stays. Its items end with a NUL (`--read0`), so that a card can span two lines.
 
 Its fzf listens on a local port, which it records with its API key in its pane's
-`@switchboard-sidebar`. `refresh` finds them there, in the pane read it already makes, and asks
-each sidebar to reload. `--toggle` finds a window's sidebar by the same option, which it sets to
-`starting` on a pane it opens until fzf records its port. It keeps the window's layout from before
-in `@switchboard-layout`, to put back when it closes the sidebar.
+`@switchboard-sidebar`. `refresh` finds them there, in the pane read it already makes, and has
+`__share` build the model once and ask each sidebar to reload from it: first those a client views,
+then, a moment later, the rest. `--toggle` finds a window's sidebar by the same option, which
+it sets to `starting` on a pane it opens until fzf records its port. It keeps the window's layout
+from before in `@switchboard-layout`, to put back when it closes the sidebar.
 
 Each list it gives fzf, it also writes to its folder by who each item is, with where in it the
 cursor goes from each row of the list fzf shows. fzf's load binding moves the cursor there, so that
@@ -33,10 +34,11 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
-from switchboard import cards, picker, roster, run, theme, tmux
+from switchboard import cards, picker, roster, run, snapshot, theme, tmux
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
@@ -49,6 +51,7 @@ TIMEOUT = 0.2
 COLUMNS = 32
 STARTING = "starting"
 LAYOUT = "@switchboard-layout"
+LATER = 0.15
 CARDS = "cards.json"
 SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
 # Once a list lands, it's the one fzf shows, and the cursor, which fzf left on its row, goes to that
@@ -214,13 +217,14 @@ def switch(session: str, pane: str) -> str:
     return picker.back("", HELD)
 
 
-def redraw(folder: str) -> str:
-    """The items a poke reloads, built again from tmux."""
+def redraw(folder: str, shared: str = "") -> str:
+    """The items a poke reloads, from the model `__share` left at `shared`, else built again from
+    tmux."""
     if not folder:
         return ""
     from switchboard import attention
 
-    _draw(folder, attention.current_session() or "")
+    _draw(folder, attention.current_session() or "", shared)
     return rows(folder)
 
 
@@ -388,10 +392,50 @@ def _saved(folder: str) -> tuple[list[cards.Card], list[roster.Entry]]:
     return [cards.Card(**card) for card in saved["cards"]], roster.loaded(saved.get("agents", []))
 
 
-def poke(endpoints: Iterable[str]) -> None:
-    """Asks each sidebar's fzf to reload, without waiting for its answer. A dead one refuses the
-    connection at once."""
-    action = f"reload:{shlex.join([*picker.command(), '__redraw'])}"
+def wake(panes: Iterable[tmux.Pane], own: str = "") -> tuple[list[str], list[str]]:
+    """The endpoints of the sidebars but `own`: those a client views, and the rest. A window linked
+    into several sessions is viewed through any."""
+    viewed: dict[str, bool] = {}
+    for pane in panes:
+        if " " in pane.sidebar and pane.id != own:
+            viewed[pane.sidebar] = viewed.get(pane.sidebar, False) or pane.viewed
+    return [e for e, seen in viewed.items() if seen], [e for e, seen in viewed.items() if not seen]
+
+
+def share() -> None:
+    """Builds the model once, for this tmux server's sidebars, and pokes them to redraw from it."""
+    snapshot.once(_share)
+
+
+def _share() -> None:
+    from switchboard import model, projects
+
+    sessions = tmux.sessions()
+    panes = tmux.panes()
+    viewed, rest = wake(panes)
+    if not viewed and not rest:
+        return
+    found = model.build(sessions, panes, projects.load(), git_status=False)
+    shared = snapshot.save(found)
+    poke(viewed, shared)
+    if viewed and rest:
+        # So that the sidebars no one sees don't hold up the ones someone does.
+        time.sleep(LATER)
+    poke(rest, shared)
+
+
+def nudge(own: str, panes: Iterable[tmux.Pane] | None = None) -> None:
+    """After a change that's only in how the sidebars draw, such as the order or the view, pokes
+    every sidebar but `own`, those a client views first, to redraw from the model last shared."""
+    viewed, rest = wake(tmux.panes() if panes is None else panes, own)
+    poke([*viewed, *rest], snapshot.saved())
+
+
+def poke(endpoints: Iterable[str], shared: str = "") -> None:
+    """Asks each sidebar's fzf to reload, without waiting for its answer, from the model at
+    `shared` if there is one. A dead one refuses the connection at once."""
+    redraw = [*picker.command(), "__redraw", *filter(None, [shared])]
+    action = f"reload:{shlex.join(redraw)}"
     for endpoint in endpoints:
         port, _, key = endpoint.partition(" ")
         _post(port, key, action)
@@ -435,13 +479,14 @@ def _post(port: str, key: str, action: str) -> None:
         conn.sendall(head.encode() + body)
 
 
-def _draw(folder: str, current: str) -> None:
+def _draw(folder: str, current: str, shared: str = "") -> None:
     """Renders the compact list into `folder`, keeping the repos folded there folded, with the
-    cards for every session but `current`."""
+    cards for every session but `current`. The model comes from `shared`, else from tmux."""
     from switchboard import model
 
     os.environ[theme.PICKED] = theme.detect()
-    found = model.load()
+    found = snapshot.load(shared) if shared else None
+    found = model.load() if found is None else model.ordered(found)
     picker.store(folder, found, current, compact=True)
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
     shown = cards.build((agent for row in every for agent in row.agents), current)

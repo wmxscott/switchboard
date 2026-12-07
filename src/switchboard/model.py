@@ -61,19 +61,28 @@ def load() -> Model:
     sessions = tmux.sessions()
     if not sessions:
         return Model()
-    found = build(sessions, tmux.panes(), projects.load())
+    return ordered(build(sessions, tmux.panes(), projects.load()))
+
+
+def ordered(found: Model) -> Model:
+    """`found` in the user's own order."""
     from switchboard import order
 
     return order.apply(found, order.load(), order.server())
 
 
 def build(
-    sessions: Sequence[Session], panes: Iterable[Pane], project_list: Sequence[Project] = ()
+    sessions: Sequence[Session],
+    panes: Iterable[Pane],
+    project_list: Sequence[Project] = (),
+    git_status: bool = True,
 ) -> Model:
+    """Without `git_status`, no row has one."""
     agents = tmux.agents_by_session(panes)
     where = {session.name: _where(session) for session in sessions}
     trees = git.each(git.worktree, filter(None, where.values()))
-    statuses = git.statuses(tree.root for tree in trees.values() if tree)
+    roots = (tree.root for tree in trees.values() if tree)
+    statuses = git.statuses(roots) if git_status else {}
     grouped: dict[str, list[Row]] = defaultdict(list)
     other = []
     for session in sessions:
