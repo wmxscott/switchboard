@@ -511,6 +511,8 @@ Outside tmux, the picker and the sidebar commands exit 1 with a message. Every o
 - `switchboard seen <session>`
 - `switchboard refresh`
 - `switchboard --version`
+- `switchboard sidebar --pin`, with `@tmuxkit-pin-sidebar on`
+- `switchboard sidebar --unpin`
 
 They change only in a major version of switchboard. CI runs `tmuxkit selftest` against every change, with this checkout's `switchboard` first on `PATH`.
 
