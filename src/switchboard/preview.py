@@ -82,7 +82,7 @@ def header(folder: str, fold: str, height: int = HEIGHT) -> str:
         if each is not found:
             lines.append(sgr(BOLD, each["name"]))
         cut = len(picker.INDENT) if "parent" in each else 0
-        lines += [row.split("\t", 3)[3][cut:] for row in each["rows"]]
+        lines += [picker.dedent(row.split("\t", 3)[3], cut) for row in each["rows"]]
     return "".join(f"{line}\n" for line in lines[:height])
 
 

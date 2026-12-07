@@ -91,7 +91,7 @@ RENDERED = [
     ("gadget", "%3", "0", f"│ main     {FILL}"),
     ("gadget", "%3", "0", f"│ └ {FILL} claude · win 3 · done"),
     ("", "", "1", f"{OPEN} W tools/widget  1 needs you · 1 working"),
-    ("w/main", "%1", "1", f"│ main     {FILL}"),
+    ("w/main", "%1", "1", f"▌ main     {FILL}"),
     ("w/main", "%1", "1", f"│ ├ {FILL} claude · win 1 · needs you"),
     ("w/main", "%2", "1", f"│ └ {DOT} teammate · win 2 · idle"),
     ("w/feat/x", "%1", "1", f"│ feat/x   {FILL}"),
@@ -105,7 +105,7 @@ RENDERED = [
 
 
 # As the picker shows them 100 columns wide: the current session's band reaches the preview.
-WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(39)), *RENDERED[5:]]
+WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(37)), *RENDERED[5:]]
 
 
 def plain(text: str) -> str:
@@ -185,7 +185,7 @@ def test_row_colours():
     assert esc(GREEN, "1 done") in lines[0]
     assert esc(RED, "1 needs you") + esc(OVERLAY, " · ") + esc(PEACH, "1 working") in lines[3]
     assert lines[4] == banded(
-        esc(OVERLAY, "│"), " ", esc(f"1;{TEXT}", "main"), "     ", esc(RED, FILL)
+        esc(GREEN, "▌"), " ", esc(f"1;{TEXT}", "main"), "     ", esc(RED, FILL)
     )
     assert lines[9] == f"{esc(OVERLAY, '│')} {esc(TEXT, 'zed')}"
     assert lines[1].endswith(esc(GREEN, FILL))
@@ -206,28 +206,29 @@ def test_only_the_current_session_s_row_wears_the_band():
 
 def test_the_band_fills_the_list_s_width():
     shown = list(picker.lines(picker.render(fixture(), "w/main", across=30)))
-    assert fields(shown)[4][3] == f"│ main     {FILL}" + " " * 18
+    assert fields(shown)[4][3] == f"▌ main     {FILL}" + " " * 18
     assert shown[4].endswith(f"{BAND}{' ' * 18}\x1b[0m")
     assert fields(shown)[9][3] == "│ zed"
 
 
 def test_a_band_too_wide_for_the_list_stays_as_it_is():
     shown = list(picker.lines(picker.render(fixture(), "w/main", across=5)))
-    assert fields(shown)[4][3] == f"│ main     {FILL}"
+    assert fields(shown)[4][3] == f"▌ main     {FILL}"
 
 
-@pytest.mark.parametrize(("columns", "width"), [(100, 39), (81, 32), (57, 22), (160, 63)])
+@pytest.mark.parametrize(("columns", "width"), [(100, 37), (81, 30), (57, 20), (160, 61)])
 def test_the_list_s_width_is_what_the_preview_leaves(monkeypatch, columns, width):
-    """fzf gives its preview 60% of the columns, rounded down, and keeps 1 of the rest."""
+    """fzf gives its preview 60% of the columns, rounded down, and keeps 3 of the rest."""
     monkeypatch.setenv("COLUMNS", str(columns))
     assert picker.list_width() == width
 
 
-def test_the_cursor_band_is_lighter_than_the_current_session_s(picking, monkeypatch):
+def test_the_cursor_wears_the_current_session_s_band(picking, monkeypatch):
+    """So that no gap shows when the cursor sits on the current session's row."""
     monkeypatch.setenv("SWITCHBOARD_THEME", "light")
     picking.fzf.reply(code=130)
     cli.main([])
-    assert "--color=bg+:#e1e4ea" in picked(picking)["args"]
+    assert "--color=bg+:#ccd0da" in picked(picking)["args"]
 
 
 def test_no_row_is_faint():
@@ -298,7 +299,7 @@ def test_keys(picking):
     assert f"--header={header(HINTS)}" in args
     assert "--preview-window=right,60%,border-left,noinfo" in args
     assert "--highlight-line" not in args
-    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#2d3145"]
+    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
     assert args[args.index(KEYS) - 1] == "--bind"
     assert keys["/"] == (
@@ -645,6 +646,20 @@ def test_a_groups_repos_sit_indented_under_its_divider():
         "gadget",
         "other",
     ]
+
+
+def test_a_band_in_a_group_covers_the_indent_too():
+    shown = list(picker.lines(picker.render(grouped(), "w/main", across=30)))
+    (row,) = [line for line in shown if BAND in line]
+    assert row.split("\t")[3].startswith(f"{BAND}  ")
+    assert len(plain(row.split("\t")[3])) == 30
+
+
+def test_a_group_headers_preview_keeps_the_band_on_its_repos_rows(tmp_path):
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main", across=30)))
+    (row,) = [line for line in preview.header(str(tmp_path), "0").splitlines() if BAND in line]
+    assert row.startswith(f"{BAND}{esc(GREEN, '▌')}")
+    assert len(plain(row)) == 28
 
 
 def test_only_the_compact_list_ends_the_last_group_with_a_rule():

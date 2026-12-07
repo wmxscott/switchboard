@@ -7,7 +7,8 @@ repo header has no session. Folding reloads the lines from a cache in a temporar
 never re-runs git.
 
 The current session's row wears a band, a background painted into its line across the list's
-width, which fzf keeps under its own lighter cursor band: the strong one marks where you are.
+width in the colour of fzf's cursor, so that no gap shows when the cursor sits on it, and a green
+bar where its tree line would be: the bar marks where you are, and fzf's pointer the cursor.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ SEARCH_HINT = "↑/↓ move · tab fold · ↵ switch · esc back"
 LOOK = ("--layout=reverse", "--height=100%", "--border=none", "--margin=0", "--padding=0")
 SHARE = 60  # the preview's percent of the width
 PREVIEW = f"right,{SHARE}%,border-left,noinfo"
-EDGE = 1  # the column fzf keeps for a scrollbar
+EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
 
 DOT, DOT_FILL = "\ueabc", "\uf111"  # nf-cod-circle, nf-fa-circle
 OPEN, SHUT = "\uf0d7", "\uf0da"  # nf-fa-caret_down, nf-fa-caret_right
@@ -59,9 +60,10 @@ SUMMED = (ps.NEEDS, ps.DONE, ps.WORKING)
 TEXT, BOLD, DIM, LINE = "text", "bold text", "subtext0", "overlay1"
 GROUP = "bold mauve"
 MUTED, CURRENT = "dim overlay0", "bold green"
-BAND, CURSOR = "surface0", "cursor"
+BAND, HOME = "surface0", "green"
+BAR = "▌"
 RESET = "\033[0m"
-WIDTH, NARROW = 40, 26
+WIDTH, NARROW = 40, 24
 NARROW_TITLE = NARROW  # a shut header with its dot as wide as a worktree row
 APART = "\t"  # a compact line's dot is a field of its own, which the sidebar places
 FILL = "\x1f"  # a compact line's rule, which the sidebar draws to its edge
@@ -180,11 +182,7 @@ def list_args(
         *LOOK,
         "--no-info",
         "--prompt=> ",
-        f"--color=bg+:{theme.hexed(CURSOR)}",
-        # No pointer or marker columns: the cursor is its band, and the current session's band
-        # spans the row unbroken.
-        "--pointer=",
-        "--marker=",
+        f"--color=bg+:{theme.hexed(BAND)}",
         "--no-input",
         "--bind",
         keys,
@@ -220,6 +218,13 @@ def widen(display: str, width: int) -> str:
     return f"{display.removesuffix(RESET)}{space}{RESET}"
 
 
+def dedent(display: str, cut: int) -> str:
+    """`display` without its first `cut` columns, which are blank, keeping any band it wears."""
+    band = f"\033[{theme.background(BAND)}m"
+    worn = band if display.startswith(band) else ""
+    return worn + display[len(worn) + cut :]
+
+
 def _banded(display: str) -> str:
     """`display` on the band, which every reset in it sets again."""
     band = f"\033[{theme.background(BAND)}m"
@@ -253,10 +258,9 @@ def render(found: Model, current: str, compact: bool = False, across: int = 0) -
         indent = INDENT if nested and fold.parent is not None else ""
         body = []
         for row in fold.rows:
-            display = _worktree(row, current, width, status_width, compact)
+            display = indent + _worktree(row, current, width, status_width, compact)
             if row.session.name == current:
-                display = widen(_banded(display), across - len(indent))
-            display = indent + display
+                display = widen(_banded(display), across)
             target = row.target
             body.append(_line(row.session.name, target.id if target else "", index, display))
             body += [
@@ -452,7 +456,8 @@ def _worktree(row: Row, current: str, width: int, status_width: int, compact: bo
     name = sgr(BOLD if here else TEXT, text) + " " * (width - len(text))
     apart = APART if compact and icon else ""
     space = " " if compact else "  "
-    return f"{sgr(LINE, '│')} {name}{gap}{column}{space}{apart}{icon}".rstrip()
+    tree = sgr(HOME, BAR) if here else sgr(LINE, "│")
+    return f"{tree} {name}{gap}{column}{space}{apart}{icon}".rstrip()
 
 
 def _status(row: Row) -> str:

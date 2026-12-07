@@ -19,7 +19,7 @@ That leaves the cursor's item as the list fzf shows and exits with `RESTART`, an
 fzf again with the same folder: its folds stay, and the cursor lands on the same item.
 
 fzf's cursor band can't hide while its pane has no focus, so a hook on the pane, as the focus
-leaves it, parks the cursor on the current session's row, whose own band covers it.
+leaves it, parks the cursor on the current session's row, which wears the same band.
 """
 
 from __future__ import annotations

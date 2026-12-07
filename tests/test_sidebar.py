@@ -101,7 +101,7 @@ def fixture() -> Model:
     return Model((gadget(), widget()), other)
 
 
-WIDTH = 31  # 32 columns, less fzf's scrollbar
+WIDTH = 29  # 32 columns, less fzf's pointer, marker and scrollbar
 
 
 def edged(text: str, dot: str, width: int = WIDTH) -> str:
@@ -114,7 +114,7 @@ LISTED = [
     ("", "", "0", f"{OPEN} gadget"),
     ("gadget", "%3", "0", "│ main    ", FILL),
     ("", "", "1", f"{OPEN} W tools/widget"),
-    ("w/main", "%1", "1", "│ main    ", FILL),
+    ("w/main", "%1", "1", "▌ main    ", FILL),
     ("w/feat/x", "%1", "1", "│ feat/x  ", FILL),
     ("w/zed", "", "1", "│ zed"),
     ("", "", "2", f"{OPEN} other"),
@@ -180,7 +180,7 @@ def test_the_compact_list_has_worktrees_and_their_dots_only():
     lines = [line.split("\t")[3:] for line in picker.lines(groups)]
     assert lines[0] == [f"{esc(TEXT, OPEN)} {esc(f'1;{TEXT}', 'gadget')}"]
     band = "\x1b[48;2;54;58;79m"
-    assert lines[3][0] == f"{band}{esc(OVERLAY, '│')}{band} {esc(f'1;{TEXT}', 'main')}{band}    "
+    assert lines[3][0] == f"{band}{esc(GREEN, '▌')}{band} {esc(f'1;{TEXT}', 'main')}{band}    "
     assert lines[3][1] == f"{esc(RED, FILL)}{band}\x1b[0m"
     assert lines[4][1] == esc(PEACH, FILL)
     assert lines[7][1] == esc(GREEN, DOT)
@@ -225,8 +225,8 @@ def test_a_long_title_is_cut_short_to_keep_a_folded_repo_s_dot():
     )
     groups = picker.render(found, "", compact=True)
     shut = fields(picker.lines(groups, folded=[0]))[0][3:]
-    assert shut == (f"{SHUT} {long[:25]}… ", FILL)
-    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:25]}…"
+    assert shut == (f"{SHUT} {long[:23]}… ", FILL)
+    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:23]}…"
     assert groups[0]["title"] == long
     assert fields(picker.lines(picker.render(found, "")))[0][3].startswith(f"{OPEN} {long}  ")
 
@@ -263,7 +263,7 @@ def test_keys_and_look(inside):
     assert "--read0" in args
     assert "--listen=127.0.0.1:0" in args
     assert not [arg for arg in args if arg.startswith("--preview")]
-    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#2d3145"]
+    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
     assert args[args.index(sidebar.KEYS) - 1] == "--bind"
     assert keys["/"] == "show-input+clear-query+unbind(j,k,g,G,/,q,[,])"
@@ -297,7 +297,7 @@ def test_the_current_line_is_highlighted_across_and_each_dot_keeps_off_its_edge(
     call = opened(stubs)
     assert "--highlight-line" in call["args"]
     shown = [item[3] for item in fields(items(call["stdin"]))]
-    assert shown[3] == f"│ main{' ' * 23}{FILL} "
+    assert shown[3] == f"▌ main{' ' * 21}{FILL} "
     dotted = [text for text in shown if text.rstrip().endswith((FILL, DOT))]
     assert [len(text) for text in dotted] == [WIDTH - 1, WIDTH, WIDTH - 1, WIDTH - 1]
 
@@ -307,9 +307,9 @@ def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(t
     row = worktree("w/long", "feat/" + long, "/w", (1, "lead", "done"))
     groups = picker.render(Model((Repo("/w", long, "main", (row,)),)), "", compact=True)
     (tmp_path / picker.MODEL).write_text(json.dumps(groups))
-    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│ feat/{long[:20]}… {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│ feat/{long[:18]}… {FILL}"
     (tmp_path / picker.FOLDED).write_text("[0]")
-    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:25]}… {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:23]}… {FILL}"
 
 
 @pytest.mark.parametrize(("keys", "move"), [("j,down", "down"), ("k,up", "up")])
@@ -389,16 +389,16 @@ def test_a_fold_or_a_resize_fits_the_stack_again(stubs, monkeypatch, sized, tmp_
         gap(20 - 6 - 3),
         GADGET,
     ]
-    narrow = compact(21)
+    narrow = compact(19)
     assert fields(items(sh(resize, FZF_LINES="8", FZF_COLUMNS="22"))) == [
         *narrow[:2],
-        ("", "", "1", edged(f"{SHUT} W tools/widget ", FILL, 21)),
+        ("", "", "1", edged(f"{SHUT} W tools/widget ", FILL, 19)),
         *narrow[6:],
-        ("", "", cards.GAP, "─" * 21),
+        ("", "", cards.GAP, "─" * 19),
         ("gadget", "%3", "", "✓ gadget · claude\n  done"),
     ]
-    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│ main", FILL, 43)
-    assert fields(items(sh(resize, FZF_COLUMNS="12")))[1][3] == f"│ main    {FILL}"
+    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│ main", FILL, 41)
+    assert fields(items(sh(resize, FZF_COLUMNS="14")))[1][3] == f"│ main    {FILL}"
 
 
 def test_tab_folds_through_the_hidden_commands_and_reloads_nul_separated_items(tmp_path, sized):
@@ -586,7 +586,7 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
     out = sidebar.redraw(str(folder))
     assert fields(items(out)) == [
         ("", "", "0", f"{OPEN} alpha"),
-        ("alpha", "%1", "0", edged("│ main", FILL) + " "),
+        ("alpha", "%1", "0", edged("▌ main", FILL) + " "),
         ("", "", "1", f"{OPEN} gadget"),
         ("gadget", "%3", "1", edged("│ main", FILL)),
         ("", "", "2", edged(f"{SHUT} W tools/widget", FILL)),
