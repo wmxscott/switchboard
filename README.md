@@ -249,6 +249,7 @@ run-shell -b "switchboard sidebar --pin"
 - **A window left with only its sidebar closes,** as when you exit its last shell or kill its last other pane, as it would have without one.
 - **A window moved or linked** into another session keeps its sidebar, or stays bare.
 - **`switchboard sidebar --unpin`** stops it, and closes every sidebar.
+- **What it costs.** Each sidebar is only its fzf, about 10 MB, and its `sh`: switchboard hands its place to fzf once the first list is drawn. A new one draws from the list the other sidebars last drew, with no git status to read, in under 200 ms.
 
 It's kept in the global option `@switchboard-pinned`, and a window you've hidden it in has `@switchboard-sidebar-hidden`. The hooks take slot 70 of `window-linked`, `pane-exited` and `after-kill-pane`, so your own hooks on them stay. `--pin` turns `@switchboard-pinned` on only if it isn't set already, so that a restore can hold it `off`, as below.
 

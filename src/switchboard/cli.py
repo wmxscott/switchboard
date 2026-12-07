@@ -21,6 +21,7 @@ SIDEBAR_BINDINGS = (
     "__view0",
     "__blur",
     "__park",
+    "__done",
 )
 
 
@@ -201,6 +202,8 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
         sidebar.share()
     elif argv[0] == "__restart":
         return sidebar.restart(os.environ.get(sidebar.FOLDER, ""))
+    elif argv[0] == "__done":
+        sidebar.done(argv[1] if argv[1:] else "")
     elif argv[0] == "__blur":
         sidebar.blur(argv[1] if argv[1:] else "")
     elif argv[0] == "__park":
