@@ -53,6 +53,6 @@ Two greys left a faint strip at the left of the current session's band whenever 
 it: fzf paints its pointer and marker columns in the cursor's colour, and the band can't reach them.
 Dropping fzf's pointer removed the strip but lost the pointer. The final look:
 
-- **Current session:** the strong band, and a green bar (`▌`) in place of its tree line `│`.
-- **Cursor:** the same grey, through fzf's `bg+`, marked by fzf's own pointer as before.
+- **Current session:** the band, and nothing else: a green bar beside it was tried and dropped.
+- **Cursor:** the same grey, through fzf's `bg+`, told apart by fzf's own pointer as before.
 - Idle, the sidebar still parks the cursor on the current session, so one band shows.

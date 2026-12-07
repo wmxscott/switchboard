@@ -114,7 +114,7 @@ LISTED = [
     ("", "", "0", f"{OPEN} gadget"),
     ("gadget", "%3", "0", "│ main    ", FILL),
     ("", "", "1", f"{OPEN} W tools/widget"),
-    ("w/main", "%1", "1", "▌ main    ", FILL),
+    ("w/main", "%1", "1", "│ main    ", FILL),
     ("w/feat/x", "%1", "1", "│ feat/x  ", FILL),
     ("w/zed", "", "1", "│ zed"),
     ("", "", "2", f"{OPEN} other"),
@@ -180,7 +180,7 @@ def test_the_compact_list_has_worktrees_and_their_dots_only():
     lines = [line.split("\t")[3:] for line in picker.lines(groups)]
     assert lines[0] == [f"{esc(TEXT, OPEN)} {esc(f'1;{TEXT}', 'gadget')}"]
     band = "\x1b[48;2;54;58;79m"
-    assert lines[3][0] == f"{band}{esc(GREEN, '▌')}{band} {esc(f'1;{TEXT}', 'main')}{band}    "
+    assert lines[3][0] == f"{band}{esc(OVERLAY, '│')}{band} {esc(f'1;{TEXT}', 'main')}{band}    "
     assert lines[3][1] == f"{esc(RED, FILL)}{band}\x1b[0m"
     assert lines[4][1] == esc(PEACH, FILL)
     assert lines[7][1] == esc(GREEN, DOT)
@@ -297,7 +297,7 @@ def test_the_current_line_is_highlighted_across_and_each_dot_keeps_off_its_edge(
     call = opened(stubs)
     assert "--highlight-line" in call["args"]
     shown = [item[3] for item in fields(items(call["stdin"]))]
-    assert shown[3] == f"▌ main{' ' * 21}{FILL} "
+    assert shown[3] == f"│ main{' ' * 21}{FILL} "
     dotted = [text for text in shown if text.rstrip().endswith((FILL, DOT))]
     assert [len(text) for text in dotted] == [WIDTH - 1, WIDTH, WIDTH - 1, WIDTH - 1]
 
@@ -586,7 +586,7 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
     out = sidebar.redraw(str(folder))
     assert fields(items(out)) == [
         ("", "", "0", f"{OPEN} alpha"),
-        ("alpha", "%1", "0", edged("▌ main", FILL) + " "),
+        ("alpha", "%1", "0", edged("│ main", FILL) + " "),
         ("", "", "1", f"{OPEN} gadget"),
         ("gadget", "%3", "1", edged("│ main", FILL)),
         ("", "", "2", edged(f"{SHUT} W tools/widget", FILL)),

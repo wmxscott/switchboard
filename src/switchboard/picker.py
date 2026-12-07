@@ -7,8 +7,8 @@ repo header has no session. Folding reloads the lines from a cache in a temporar
 never re-runs git.
 
 The current session's row wears a band, a background painted into its line across the list's
-width in the colour of fzf's cursor, so that no gap shows when the cursor sits on it, and a green
-bar where its tree line would be: the bar marks where you are, and fzf's pointer the cursor.
+width in the colour of fzf's cursor, so that no gap shows when the cursor sits on it. fzf's pointer
+tells the cursor apart.
 """
 
 from __future__ import annotations
@@ -60,8 +60,7 @@ SUMMED = (ps.NEEDS, ps.DONE, ps.WORKING)
 TEXT, BOLD, DIM, LINE = "text", "bold text", "subtext0", "overlay1"
 GROUP = "bold mauve"
 MUTED, CURRENT = "dim overlay0", "bold green"
-BAND, HOME = "surface0", "green"
-BAR = "▌"
+BAND = "surface0"
 RESET = "\033[0m"
 WIDTH, NARROW = 40, 24
 NARROW_TITLE = NARROW  # a shut header with its dot as wide as a worktree row
@@ -456,8 +455,7 @@ def _worktree(row: Row, current: str, width: int, status_width: int, compact: bo
     name = sgr(BOLD if here else TEXT, text) + " " * (width - len(text))
     apart = APART if compact and icon else ""
     space = " " if compact else "  "
-    tree = sgr(HOME, BAR) if here else sgr(LINE, "│")
-    return f"{tree} {name}{gap}{column}{space}{apart}{icon}".rstrip()
+    return f"{sgr(LINE, '│')} {name}{gap}{column}{space}{apart}{icon}".rstrip()
 
 
 def _status(row: Row) -> str:
