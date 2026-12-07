@@ -29,6 +29,7 @@ KEYS = (
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, SUBTEXT, OVERLAY = "38;2;202;211;245", "38;2;165;173;203", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
+BAND = "\x1b[48;2;54;58;79m"
 HINTS = "[/] view · j/k move · / search · tab fold · ↵ switch · q/esc close"
 SEARCH_HINTS = "↑/↓ move · tab fold · ↵ switch · esc back"
 
@@ -40,6 +41,12 @@ def dark(monkeypatch):
 
 def esc(code: str, text: str) -> str:
     return f"\x1b[{code}m{text}\x1b[0m"
+
+
+def banded(*parts: str) -> str:
+    """`parts` on the current session's band, which each reset sets again."""
+    inner = "".join(f"{part}{BAND}" if part.endswith("\x1b[0m") else part for part in parts)
+    return f"{BAND}{inner}\x1b[0m"
 
 
 def header(hints: str) -> str:
@@ -81,20 +88,24 @@ def fixture() -> Model:
 
 RENDERED = [
     ("", "", "0", f"{OPEN} gadget  1 done"),
-    ("gadget", "%3", "0", f"│   main     {FILL}"),
-    ("gadget", "%3", "0", f"│   └ {FILL} claude · win 3 · done"),
+    ("gadget", "%3", "0", f"│ main     {FILL}"),
+    ("gadget", "%3", "0", f"│ └ {FILL} claude · win 3 · done"),
     ("", "", "1", f"{OPEN} W tools/widget  1 needs you · 1 working"),
-    ("w/main", "%1", "1", f"│ {HERE} main     {FILL}"),
-    ("w/main", "%1", "1", f"│   ├ {FILL} claude · win 1 · needs you"),
-    ("w/main", "%2", "1", f"│   └ {DOT} teammate · win 2 · idle"),
-    ("w/feat/x", "%1", "1", f"│   feat/x   {FILL}"),
-    ("w/feat/x", "%1", "1", f"│   └ {FILL} claude · win 1 · working"),
-    ("w/zed", "", "1", "│   zed"),
+    ("w/main", "%1", "1", f"│ main     {FILL}"),
+    ("w/main", "%1", "1", f"│ ├ {FILL} claude · win 1 · needs you"),
+    ("w/main", "%2", "1", f"│ └ {DOT} teammate · win 2 · idle"),
+    ("w/feat/x", "%1", "1", f"│ feat/x   {FILL}"),
+    ("w/feat/x", "%1", "1", f"│ └ {FILL} claude · win 1 · working"),
+    ("w/zed", "", "1", "│ zed"),
     ("", "", "2", f"{OPEN} other"),
-    ("scratch", "%9", "2", f"│   scratch  {DOT}"),
-    ("scratch", "%9", "2", f"│   └ {DOT} claude · win 4 · idle"),
-    ("home", "", "2", "│   home"),
+    ("scratch", "%9", "2", f"│ scratch  {DOT}"),
+    ("scratch", "%9", "2", f"│ └ {DOT} claude · win 4 · idle"),
+    ("home", "", "2", "│ home"),
 ]
+
+
+# As the picker shows them 100 columns wide: the current session's band reaches the preview.
+WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(37)), *RENDERED[5:]]
 
 
 def plain(text: str) -> str:
@@ -136,8 +147,9 @@ def switches(stubs) -> list[list[str]]:
 
 @pytest.fixture
 def picking(stubs, monkeypatch, tmp_path):
-    """Inside tmux on `w/main`, with fzf 0.59 and the fixture model."""
+    """Inside tmux on `w/main`, 100 columns wide, with fzf 0.59 and the fixture model."""
     monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    monkeypatch.setenv("COLUMNS", "100")
     monkeypatch.setattr(model, "load", fixture)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     stubs.tmux.answer("display-message", stdout=f"{CLIENT}\tw/main\n")
@@ -172,16 +184,57 @@ def test_row_colours():
     assert lines[0].startswith(f"{esc(TEXT, OPEN)} {esc(f'1;{TEXT}', 'gadget')}")
     assert esc(GREEN, "1 done") in lines[0]
     assert esc(RED, "1 needs you") + esc(OVERLAY, " · ") + esc(PEACH, "1 working") in lines[3]
-    assert lines[4].startswith(f"{esc(OVERLAY, '│')} {esc(f'1;{GREEN}', HERE)} {esc(TEXT, 'main')}")
-    assert lines[4].endswith(esc(RED, FILL))
+    assert lines[4] == banded(
+        esc(OVERLAY, "│"), " ", esc(f"1;{TEXT}", "main"), "     ", esc(RED, FILL)
+    )
+    assert lines[9] == f"{esc(OVERLAY, '│')} {esc(TEXT, 'zed')}"
     assert lines[1].endswith(esc(GREEN, FILL))
     assert lines[7].endswith(esc(PEACH, FILL))
     assert lines[11].endswith(esc(GREEN, DOT))
-    tree, words = esc(OVERLAY, "│   ├"), esc(SUBTEXT, "claude · win 1 · needs you")
+    tree, words = esc(OVERLAY, "│ ├"), esc(SUBTEXT, "claude · win 1 · needs you")
     assert lines[5] == f"{tree} {esc(RED, FILL)} {words}"
-    tree, words = esc(OVERLAY, "│   └"), esc(SUBTEXT, "teammate · win 2 · idle")
+    tree, words = esc(OVERLAY, "│ └"), esc(SUBTEXT, "teammate · win 2 · idle")
     assert lines[6] == f"{tree} {esc(GREEN, DOT)} {words}"
     assert lines[8].startswith(f"{tree} {esc(PEACH, FILL)} ")
+
+
+def test_only_the_current_session_s_row_wears_the_band():
+    shown = [line.split("\t")[3] for line in picker.lines(picker.render(fixture(), "w/main"))]
+    assert [n for n, line in enumerate(shown) if BAND in line] == [4]
+    assert not [line for line in picker.lines(picker.render(fixture(), "")) if BAND in line]
+
+
+def test_the_band_fills_the_list_s_width():
+    shown = list(picker.lines(picker.render(fixture(), "w/main", across=30)))
+    assert fields(shown)[4][3] == f"│ main     {FILL}" + " " * 18
+    assert shown[4].endswith(f"{BAND}{' ' * 18}\x1b[0m")
+    assert fields(shown)[9][3] == "│ zed"
+
+
+def test_the_band_counts_a_wide_character_as_two_columns():
+    found = Model((Repo("/w", "w", "main", (worktree("w/jp", "feat/日本", "/w"),)),))
+    shown = list(picker.lines(picker.render(found, "w/jp", across=20)))
+    assert picker.columns(plain(shown[1].split("\t")[3])) == 20
+
+
+def test_a_band_too_wide_for_the_list_stays_as_it_is():
+    shown = list(picker.lines(picker.render(fixture(), "w/main", across=5)))
+    assert fields(shown)[4][3] == f"│ main     {FILL}"
+
+
+@pytest.mark.parametrize(("columns", "width"), [(100, 37), (81, 30), (57, 20), (160, 61)])
+def test_the_list_s_width_is_what_the_preview_leaves(monkeypatch, columns, width):
+    """fzf gives its preview 60% of the columns, rounded down, and keeps 3 of the rest."""
+    monkeypatch.setenv("COLUMNS", str(columns))
+    assert picker.list_width() == width
+
+
+def test_the_cursor_wears_the_current_session_s_band(picking, monkeypatch):
+    """So that no gap shows when the cursor sits on the current session's row."""
+    monkeypatch.setenv("SWITCHBOARD_THEME", "light")
+    picking.fzf.reply(code=130)
+    cli.main([])
+    assert "--color=bg+:#ccd0da" in picked(picking)["args"]
 
 
 def test_no_row_is_faint():
@@ -198,7 +251,8 @@ def test_glyphs_are_written_as_escapes():
 def test_light_theme_rows(monkeypatch):
     monkeypatch.setenv("SWITCHBOARD_THEME", "light")
     lines = [line.split("\t")[3] for line in picker.lines(picker.render(fixture(), "w/main"))]
-    assert lines[4].endswith(esc("38;2;210;15;57", FILL))
+    assert lines[4].startswith("\x1b[48;2;204;208;218m")
+    assert esc("38;2;210;15;57", FILL) in lines[4]
     assert lines[7].endswith(esc("38;2;254;100;11", FILL))
     assert esc("38;2;108;111;133", "claude · win 1 · working") in lines[8]
 
@@ -208,7 +262,7 @@ def test_long_names_stop_aligning_the_icons():
     found = Model(
         (Repo("/w", "w", "main", (worktree("w/long", long, "/w", (1, "lead", "done")),)),)
     )
-    assert fields(picker.lines(picker.render(found, "")))[1][3] == f"│   {long}  {FILL}"
+    assert fields(picker.lines(picker.render(found, "")))[1][3] == f"│ {long}  {FILL}"
 
 
 def test_git_status_sits_dim_between_the_branch_and_the_icon():
@@ -226,10 +280,10 @@ def test_git_status_sits_dim_between_the_branch_and_the_icon():
     ]
     assert [plain(line) for line in lines if "claude" not in line] == [
         f"{OPEN} w  1 done · 1 working",
-        f"│   main    ~2 ↑13  {FILL}",
-        "│   feat/x  ↑1",
-        f"│   zed             {DOT}",
-        f"│   slow            {FILL}",
+        f"│ main    ~2 ↑13  {FILL}",
+        "│ feat/x  ↑1",
+        f"│ zed             {DOT}",
+        f"│ slow            {FILL}",
     ]
     assert esc(SUBTEXT, "~2 ↑13") in lines[1]
     assert esc(SUBTEXT, "↑1") in lines[3]
@@ -251,7 +305,7 @@ def test_keys(picking):
     assert f"--header={header(HINTS)}" in args
     assert "--preview-window=right,60%,border-left,noinfo" in args
     assert "--highlight-line" not in args
-    assert not [arg for arg in args if arg.startswith("--color")]
+    assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
     assert args[args.index(KEYS) - 1] == "--bind"
     assert keys["/"] == (
@@ -265,7 +319,7 @@ def test_keys(picking):
     command = shlex.split(keys["[,]"].removeprefix("transform:"))
     assert command[:4] == [sys.executable, "-m", "switchboard", "__view"]
     assert len(command) == 5
-    assert fields(call["stdin"].splitlines()) == RENDERED
+    assert fields(call["stdin"].splitlines()) == WIDE
 
 
 AGENT_LINES = [
@@ -292,7 +346,7 @@ def test_the_picker_opens_in_the_tree_without_a_remembered_view(picking):
     stubs.fzf.reply(code=130)
     assert cli.main([]) == 130
     assert ["show-options", "-gqv", "@switchboard-view"] in stubs.tmux.calls()
-    assert fields(picked(stubs)["stdin"].splitlines()) == RENDERED
+    assert fields(picked(stubs)["stdin"].splitlines()) == WIDE
 
 
 def test_enter_on_an_agent_line_lands_on_its_pane(picking):
@@ -377,7 +431,7 @@ def test_enter_on_a_worktree_without_agents_switches_to_its_session(picking):
 def test_enter_on_an_agent_row_lands_on_its_pane(picking):
     stubs = picking
     stubs.fzf.reply(line_of("w/main", 2))
-    assert line_of("w/main", 2).startswith(f"w/main\t%2\t1\t│   └ {DOT} teammate")
+    assert line_of("w/main", 2).startswith(f"w/main\t%2\t1\t│ └ {DOT} teammate")
     assert cli.main([]) == 0
     assert switches(stubs) == [["switch-client", "-c", CLIENT, "-t", "%2"]]
 
@@ -434,8 +488,8 @@ def test_the_temporary_folder_is_removed(picking, tmp_path):
     ("answer", "message", "tried"),
     [
         ({"code": 2}, "fzf exited with status 2", 0),
-        ({"stdout": "w/zed\t\t1\t│   zed\n"}, "can't switch to w/zed", 1),
-        ({"stdout": "gadget\t%3\t0\t│   main\n"}, "can't switch to gadget", 2),
+        ({"stdout": "w/zed\t\t1\t│ zed\n"}, "can't switch to w/zed", 1),
+        ({"stdout": "gadget\t%3\t0\t│ main\n"}, "can't switch to gadget", 2),
     ],
 )
 def test_failures(picking, capsys, answer, message, tried):
@@ -579,7 +633,7 @@ GROUPED = [
     ("", "", "1", f"  {OPEN} W widget  1 needs you · 1 working"),
     *[(s, p, g, f"  {d}") for s, p, g, d in WIDGET_ROWS],
     ("", "", "2", f"  {OPEN} sprocket"),
-    ("s", "", "2", "  │   main"),
+    ("s", "", "2", "  │ main"),
     ("", "", "3", f"{OPEN} gadget  1 done"),
     *[(s, p, "3", d) for s, p, _, d in RENDERED[1:3]],
     ("", "", "4", f"{OPEN} other"),
@@ -600,11 +654,25 @@ def test_a_groups_repos_sit_indented_under_its_divider():
     ]
 
 
+def test_a_band_in_a_group_covers_the_indent_too():
+    shown = list(picker.lines(picker.render(grouped(), "w/main", across=30)))
+    (row,) = [line for line in shown if BAND in line]
+    assert row.split("\t")[3].startswith(f"{BAND}  ")
+    assert len(plain(row.split("\t")[3])) == 30
+
+
+def test_a_group_headers_preview_keeps_the_band_on_its_repos_rows(tmp_path):
+    (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main", across=30)))
+    (row,) = [line for line in preview.header(str(tmp_path), "0").splitlines() if BAND in line]
+    assert row.startswith(f"{BAND}{esc(OVERLAY, '│')}")
+    assert len(plain(row)) == 28
+
+
 def test_only_the_compact_list_ends_the_last_group_with_a_rule():
     compact = fields(picker.lines(picker.render(grouped(), "", compact=True)))
     assert [field[2] for field in compact][7:9] == ["rule", "3"]
     assert compact[1][3] == f"{OPEN} W widget"
-    assert compact[6][3] == "│   main"
+    assert compact[6][3] == "│ main"
     alone = picker.render(Model(grouped().repos[:2]), "", compact=True)
     assert "rule" not in [field[2] for field in fields(picker.lines(alone))]
 
@@ -699,7 +767,7 @@ def test_a_group_headers_preview_shows_its_repos(tmp_path):
         *(d for *_, d in WIDGET_ROWS),
         "",
         "sprocket",
-        "│   main",
+        "│ main",
     ]
 
 

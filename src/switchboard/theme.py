@@ -30,6 +30,7 @@ PALETTE = {
         "red": "210;15;57",
         "peach": "254;100;11",
         "mauve": "136;57;239",
+        "surface0": "204;208;218",
     },
     "dark": {
         "overlay0": "110;115;141",
@@ -40,6 +41,7 @@ PALETTE = {
         "red": "237;135;150",
         "peach": "245;169;127",
         "mauve": "198;160;246",
+        "surface0": "54;58;79",
     },
 }
 ATTRS = {"bold": "1", "dim": "2"}
@@ -69,9 +71,22 @@ def detect() -> str:
 
 
 def sgr(style: str) -> str:
-    """The SGR parameters for `style`: a palette colour after any of `bold` and `dim`. Outside the
-    picker, which exports its theme, each call detects one."""
+    """The SGR parameters for `style`: a palette colour after any of `bold` and `dim`."""
     *attrs, colour = style.split()
+    return ";".join([*(ATTRS[attr] for attr in attrs), f"38;2;{rgb(colour)}"])
+
+
+def background(colour: str) -> str:
+    return f"48;2;{rgb(colour)}"
+
+
+def hexed(colour: str) -> str:
+    """`colour` as fzf's `--color` takes it."""
+    return "#" + "".join(f"{int(part):02x}" for part in rgb(colour).split(";"))
+
+
+def rgb(colour: str) -> str:
+    """A palette colour's `r;g;b`. Outside the picker, which exports its theme, each call detects
+    one."""
     theme = os.environ.get(PICKED, "")
-    rgb = PALETTE[theme if theme in THEMES else detect()][colour]
-    return ";".join([*(ATTRS[attr] for attr in attrs), f"38;2;{rgb}"])
+    return PALETTE[theme if theme in THEMES else detect()][colour]

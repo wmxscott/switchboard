@@ -17,6 +17,9 @@ them by the system's mode. So fzf starts with the theme it was drawn in, in
 `$SWITCHBOARD_SIDEBAR_THEME`, and a poke's redraw that finds another asks it to become `__restart`.
 That leaves the cursor's item as the list fzf shows and exits with `RESTART`, and the sidebar starts
 fzf again with the same folder: its folds stay, and the cursor lands on the same item.
+
+fzf's cursor band can't hide while its pane has no focus, so a hook on the pane, as the focus
+leaves it, parks the cursor on the current session's row, which wears the same band.
 """
 
 from __future__ import annotations
@@ -58,7 +61,8 @@ LAND = (
 HEAD, ROW, CARD, MORE, TOP = "head", "row", "card", "more", "top"
 AGENT, NONE = roster.AGENT, roster.NONE
 LISTED = (HEAD, ROW, picker.RULE)
-EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
+EDGE = picker.EDGE
+BLUR = "pane-focus-out"
 
 
 def show() -> int:
@@ -80,6 +84,8 @@ def show() -> int:
         # As though fzf showed only the current session's row, so that the first list keeps the
         # cursor on it.
         Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
+        blur = shlex.join([*picker.command(), "__blur", pane])
+        run.tmux(("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"))
         while True:
             _draw(folder, current)
             result = subprocess.run(
@@ -94,7 +100,10 @@ def show() -> int:
             if result.returncode != RESTART:
                 break
     finally:
-        run.tmux(("set-option", "-p", "-u", "-t", pane, tmux.SIDEBAR))
+        run.tmux(
+            ("set-option", "-p", "-u", "-t", pane, tmux.SIDEBAR),
+            ("set-hook", "-p", "-u", "-t", pane, BLUR),
+        )
         shutil.rmtree(folder, ignore_errors=True)
     if result.returncode not in (0, 1, 130):
         raise picker.PickerError(f"fzf exited with status {result.returncode}")
@@ -238,16 +247,15 @@ def rows(folder: str) -> str:
 
 def _placed(line: str, width: int) -> str:
     """A compact line, with any dot it has in the last but one of fzf's `width` columns, so that a
-    blank column keeps it off the highlight's edge, and any rule reaching it. Short of room, the
-    dot stays where it is."""
+    blank column keeps it off the highlight's edge, and any rule reaching it, and any band across
+    them all. Short of room, the dot stays where it is."""
     session, pane, group, display = line.split("\t", 3)
     text, apart, dot = display.partition(picker.APART)
-    if not apart:
-        return line
-    room = width - 1 - len(picker.plain(text + dot).replace(picker.FILL, ""))
-    if picker.FILL in text:
-        return f"{session}\t{pane}\t{group}\t{picker.fill(text, room)}{dot}"
-    return f"{session}\t{pane}\t{group}\t{text}{' ' * room}{dot}"
+    if apart:
+        room = width - 1 - len(picker.plain(text + dot).replace(picker.FILL, ""))
+        drawn = picker.fill(text, room) if picker.FILL in text else text + " " * room
+        display = drawn + dot
+    return f"{session}\t{pane}\t{group}\t{picker.widen(display, width)}"
 
 
 Key = tuple[str, ...]
@@ -321,6 +329,35 @@ def steady(old: Sequence[Key], new: Sequence[Key]) -> list[int]:
         around = (*old[i + 1 :], *reversed(old[:i]))
         moves.append(next((where[k] for k in around if k[0] in kinds and k in where), last))
     return moves
+
+
+def blur(pane: str) -> None:
+    """The focus has left `pane`: asks its sidebar's fzf to park its cursor."""
+    found = (run.output("tmux", "show-options", "-p", "-v", "-t", pane, tmux.SIDEBAR) or "").split()
+    if len(found) == 2:
+        _post(*found, f"transform:{shlex.join([*picker.command(), '__park'])}")
+
+
+def park(folder: str) -> str:
+    """The action that moves fzf's cursor to the current session's row, else to the header of the
+    fold that hides it. A search's rows, and the agent view's, aren't the session's to take."""
+    if not folder or not _cursor():
+        return ""
+    from switchboard import attention
+
+    current = attention.current_session()
+    try:
+        shown = [tuple(key) for key in json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))]
+        groups, _ = picker.cached(folder)
+    except (OSError, ValueError):
+        return ""
+    keys: list[Key] = [(ROW, current)] if current else []
+    for group in groups:
+        if any(row.startswith(f"{current}\t") for row in group["rows"]):
+            parent = group.get("parent")
+            above = [groups[parent]["title"]] if parent is not None else []
+            keys += [(HEAD, title) for title in (group["title"], *above)]
+    return next((f"pos({shown.index(key) + 1})" for key in keys if key in shown), "")
 
 
 def _cursor() -> int:
