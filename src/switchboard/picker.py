@@ -211,10 +211,11 @@ def list_width() -> int:
 
 
 def widen(display: str, width: int) -> str:
-    """`display`, its band reaching `width` columns if it has one."""
+    """`display`, its band reaching one column short of `width` if it has one: fzf settings that
+    narrow the list by a column, such as a wider pointer, would otherwise cut the row short."""
     if not display.startswith(f"\033[{theme.background(BAND)}m"):
         return display
-    space = " " * (width - columns(plain(display)))
+    space = " " * (width - 1 - columns(plain(display)))
     return f"{display.removesuffix(RESET)}{space}{RESET}"
 
 
