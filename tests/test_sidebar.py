@@ -124,14 +124,8 @@ LISTED = [
 
 
 def compact(width: int = WIDTH) -> list[tuple[str, ...]]:
-    """The compact list as the sidebar shows it in `width` columns, the current session's band
-    across the last."""
-    return [
-        (*item[:3], edged(*item[3:], width) + (" " if item[0] == "w/main" else ""))
-        if item[4:]
-        else item
-        for item in LISTED
-    ]
+    """The compact list as the sidebar shows it in `width` columns."""
+    return [(*item[:3], edged(*item[3:], width)) if item[4:] else item for item in LISTED]
 
 
 COMPACT = compact()
@@ -297,9 +291,9 @@ def test_the_current_line_is_highlighted_across_and_each_dot_keeps_off_its_edge(
     call = opened(stubs)
     assert "--highlight-line" in call["args"]
     shown = [item[3] for item in fields(items(call["stdin"]))]
-    assert shown[3] == f"│ main{' ' * 21}{FILL} "
+    assert shown[3] == f"│ main{' ' * 21}{FILL}"
     dotted = [text for text in shown if text.rstrip().endswith((FILL, DOT))]
-    assert [len(text) for text in dotted] == [WIDTH - 1, WIDTH, WIDTH - 1, WIDTH - 1]
+    assert [len(text) for text in dotted] == [WIDTH - 1] * 4
 
 
 def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(tmp_path, sized):
@@ -586,7 +580,7 @@ def test_redraw_rebuilds_the_list_and_keeps_folded_repos_folded(
     out = sidebar.redraw(str(folder))
     assert fields(items(out)) == [
         ("", "", "0", f"{OPEN} alpha"),
-        ("alpha", "%1", "0", edged("│ main", FILL) + " "),
+        ("alpha", "%1", "0", edged("│ main", FILL)),
         ("", "", "1", f"{OPEN} gadget"),
         ("gadget", "%3", "1", edged("│ main", FILL)),
         ("", "", "2", edged(f"{SHUT} W tools/widget", FILL)),

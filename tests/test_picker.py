@@ -105,7 +105,7 @@ RENDERED = [
 
 
 # As the picker shows them 100 columns wide: the current session's band reaches the preview.
-WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(37)), *RENDERED[5:]]
+WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(36)), *RENDERED[5:]]
 
 
 def plain(text: str) -> str:
@@ -206,15 +206,15 @@ def test_only_the_current_session_s_row_wears_the_band():
 
 def test_the_band_fills_the_list_s_width():
     shown = list(picker.lines(picker.render(fixture(), "w/main", across=30)))
-    assert fields(shown)[4][3] == f"│ main     {FILL}" + " " * 18
-    assert shown[4].endswith(f"{BAND}{' ' * 18}\x1b[0m")
+    assert fields(shown)[4][3] == f"│ main     {FILL}" + " " * 17
+    assert shown[4].endswith(f"{BAND}{' ' * 17}\x1b[0m")
     assert fields(shown)[9][3] == "│ zed"
 
 
 def test_the_band_counts_a_wide_character_as_two_columns():
     found = Model((Repo("/w", "w", "main", (worktree("w/jp", "feat/日本", "/w"),)),))
     shown = list(picker.lines(picker.render(found, "w/jp", across=20)))
-    assert picker.columns(plain(shown[1].split("\t")[3])) == 20
+    assert picker.columns(plain(shown[1].split("\t")[3])) == 19
 
 
 def test_a_band_too_wide_for_the_list_stays_as_it_is():
@@ -658,14 +658,14 @@ def test_a_band_in_a_group_covers_the_indent_too():
     shown = list(picker.lines(picker.render(grouped(), "w/main", across=30)))
     (row,) = [line for line in shown if BAND in line]
     assert row.split("\t")[3].startswith(f"{BAND}  ")
-    assert len(plain(row.split("\t")[3])) == 30
+    assert len(plain(row.split("\t")[3])) == 29
 
 
 def test_a_group_headers_preview_keeps_the_band_on_its_repos_rows(tmp_path):
     (tmp_path / picker.MODEL).write_text(json.dumps(picker.render(grouped(), "w/main", across=30)))
     (row,) = [line for line in preview.header(str(tmp_path), "0").splitlines() if BAND in line]
     assert row.startswith(f"{BAND}{esc(OVERLAY, '│')}")
-    assert len(plain(row)) == 28
+    assert len(plain(row)) == 27
 
 
 def test_only_the_compact_list_ends_the_last_group_with_a_rule():
