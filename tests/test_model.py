@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -138,6 +139,28 @@ def test_load_reads_the_project_list(stubs, repos):
     stubs.tmux.answer("list-sessions", stdout=sessions_text(("w", "", widget / "main")))
     (repo,) = model.load().repos
     assert repo.label == Label("W", "widget")
+
+
+def test_load_puts_repos_and_rows_in_the_saved_order(stubs, repos):
+    widget, gadget = layout_and_clone(repos)
+    stubs.tmux.answer(
+        "list-sessions",
+        stdout=sessions_text(
+            ("g", "", gadget), ("w/main", "", widget / "main"), ("w/zed", "", widget / "zed")
+        ),
+    )
+    found = model.load()
+    saved = {
+        "repos": {"": [found.repos[1].path]},
+        "rows": {found.repos[1].path: [str(os.path.realpath(widget / "zed"))]},
+    }
+    path = Path.home() / ".local/state/switchboard/order.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(saved))
+    assert shape(model.load())[:2] == [
+        ("widget", [("w/zed", "zed"), ("w/main", "main")]),
+        ("gadget", [("g", "main")]),
+    ]
 
 
 def test_rows_carry_their_agents_and_most_urgent_state(stubs, repos):

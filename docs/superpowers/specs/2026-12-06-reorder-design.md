@@ -75,11 +75,11 @@ The list has the same shape as today. Each level moves only among its siblings:
     "groups": ["tools", "web"],
     "repos": {"tools": ["/src/widget/.git", "/src/gadget/.git"], "": ["/src/notes/.git"]},
     "rows": {"/src/widget/.git": ["/src/widget-fix", "/src/widget"], "other": ["scratch"]},
-    "agents": {"/tmp/tmux-501/default 1765000000": {"/src/widget-fix": ["%14", "%12"]}}
+    "agents": {"/tmp/tmux-501/default 4242": {"/src/widget-fix": ["%14", "%12"]}}
   }
   ```
 
-- **Agents:** a pane id belongs to one tmux server, and a new server reuses ids. So agent order is saved per server, keyed by its socket path and start time (`#{socket_path}`, `#{start_time}`) (my call: this keeps two servers at once, such as `tmux -L work`, from wiping each other's). A move drops the slots of other servers with the same socket path, which are dead, and the ids of panes that have gone. Groups, repos and rows share one order across servers.
+- **Agents:** a pane id belongs to one tmux server, and a new server reuses ids. So agent order is saved per server, keyed by its socket path and server pid, both read from `$TMUX` with no tmux call (my call: this keeps two servers at once, such as `tmux -L work`, from wiping each other's). A move drops the slots of other servers with the same socket path, which are dead, and the ids of panes that have gone. Groups, repos and rows share one order across servers.
 - **Writing:** a move reads the file, changes one sibling list and writes the file back to a temporary file that it then renames. A picker and a sidebar moving at the same moment can't leave a half-written file. The last move wins.
 - **Reading:** every model build reads it once. It's small, so this costs nothing next to git.
 

@@ -57,10 +57,14 @@ class Model:
 
 
 def load() -> Model:
+    """Every session, in the user's own order."""
     sessions = tmux.sessions()
     if not sessions:
         return Model()
-    return build(sessions, tmux.panes(), projects.load())
+    found = build(sessions, tmux.panes(), projects.load())
+    from switchboard import order
+
+    return order.apply(found, order.load(), order.server())
 
 
 def build(
