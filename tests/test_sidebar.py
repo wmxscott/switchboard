@@ -732,7 +732,11 @@ def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
     inside.fzf.reply(code=130)
     cli.main(["sidebar"])
     calls = inside.tmux.calls()
-    (hook,) = [call for call in calls if call[:1] == ["set-hook"] and "-u" not in call]
+    (first,) = [call for call in calls if "set-hook" in call and "-u" not in call]
+    hook = first[first.index("set-hook") :]
+    assert first[: first.index("set-hook")] == [
+        *("set-option", "-p", "-o", "-q", "-t", PANE, "@switchboard-sidebar", "starting", ";")
+    ]
     assert hook[:5] == ["set-hook", "-p", "-t", PANE, "pane-focus-out"]
     command = shlex.split(hook[5])
     assert command[:2] == ["run-shell", "-b"]
@@ -1185,7 +1189,8 @@ def test_a_dead_sidebar_leaves_refresh_and_the_hook_silent(stubs):
 LIST = [
     "list-panes",
     "-F",
-    "#{pane_id}\t#{@switchboard-sidebar}\t#{@switchboard-layout}\t#{window_layout}",
+    "#{pane_id}\t#{@switchboard-sidebar}\t#{@switchboard-layout}\t#{window_layout}"
+    "\t#{@switchboard-pinned}",
     "-t",
 ]
 LAUNCH = ["sh", "-c", f"{shlex.join([*SELF, 'sidebar'])}; exit"]

@@ -51,6 +51,7 @@ TIMEOUT = 0.2
 COLUMNS = 32
 STARTING = "starting"
 LAYOUT = "@switchboard-layout"
+PINNED, HIDDEN, ON = "@switchboard-pinned", "@switchboard-sidebar-hidden", "on"
 LATER = 0.15
 CARDS = "cards.json"
 SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
@@ -88,7 +89,11 @@ def show() -> int:
         # cursor on it.
         Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
         blur = shlex.join([*picker.command(), "__blur", pane])
-        run.tmux(("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"))
+        # A pinned window's hook opens it with no tag, and tmux-resurrect types it into a shell.
+        run.tmux(
+            ("set-option", "-p", "-o", "-q", "-t", pane, tmux.SIDEBAR, STARTING),
+            ("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"),
+        )
         while True:
             _draw(folder, current)
             result = subprocess.run(
@@ -114,43 +119,66 @@ def show() -> int:
 
 
 def toggle(pane: str) -> None:
-    """Closes the sidebar in `pane`'s window, or opens one down the window's left edge, without
-    moving the focus."""
+    """Closes the sidebar in `pane`'s window, or opens one down the window's left edge and gives it
+    the focus. While sidebars are pinned, a window it closes one in stays bare until it opens
+    one."""
     pane = pane or os.environ.get("TMUX_PANE", "")
     if not pane or not os.environ.get("TMUX"):
         raise picker.PickerError("the sidebar only runs inside tmux")
-    fields = f"#{{pane_id}}\t#{{{tmux.SIDEBAR}}}\t#{{{LAYOUT}}}\t#{{window_layout}}"
+    fields = f"#{{pane_id}}\t#{{{tmux.SIDEBAR}}}\t#{{{LAYOUT}}}\t#{{window_layout}}\t#{{{PINNED}}}"
     found = run.output("tmux", "list-panes", "-F", fields, "-t", pane)
     if found is None:
         raise picker.PickerError(f"can't find pane {pane}")
-    panes = [(line.split("\t", 3) + [""] * 3)[:4] for line in found.splitlines()]
-    sidebars = [(pane_id, saved) for pane_id, tag, saved, _ in panes if tag]
-    if sidebars:
-        others = [pane_id for pane_id, tag, _, _ in panes if not tag]
-        kill = [("kill-pane", "-t", pane_id) for pane_id, _ in sidebars]
-        after = [("display-message", "-p", "-t", others[0], "#{window_layout}")] if others else []
-        now = run.tmux(*kill, *after)
-        if now is None:
+    panes = [(line.split("\t", 4) + [""] * 4)[:5] for line in found.splitlines()]
+    pinned = bool(panes) and panes[0][4] == ON
+    if any(tag for _, tag, *_ in panes):
+        bare = [("set-option", "-w", "-t", pane, HIDDEN, ON)] if pinned else []
+        if not close([(pane_id, tag, saved) for pane_id, tag, saved, *_ in panes], bare):
             raise picker.PickerError("can't close the sidebar")
-        layout = _restored(sidebars[0][1], now)
-        if layout:
-            run.tmux(("select-layout", "-t", others[0], layout))
         return
-    # tmux-resurrect saves the command a pane's shell runs, so the sidebar runs under one. `; exit`
-    # keeps `sh` from exec'ing it.
-    launch = ("sh", "-c", f"{shlex.join([*picker.command(), 'sidebar'])}; exit")
-    split = (
-        *("split-window", "-hbf", "-l", str(COLUMNS), "-P", "-F", "#{pane_id}"),
-        *("-t", pane, "-c", str(Path.home())),
-    )
-    opened = (run.output("tmux", *split, *launch) or "").strip()
-    if not opened:
+    clear = [("set-option", "-w", "-u", "-t", pane, HIDDEN)] if pinned else []
+    if not open_(pane, panes[0][3] if panes else "", focus=True, also=clear):
         raise picker.PickerError("can't open the sidebar")
-    # `-o`: fzf may already have recorded its port.
-    run.tmux(
-        ("set-option", "-p", "-t", opened, LAYOUT, panes[0][3]),
-        ("set-option", "-p", "-o", "-q", "-t", opened, tmux.SIDEBAR, STARTING),
+
+
+def launch() -> tuple[str, ...]:
+    """The command a sidebar's pane runs. tmux-resurrect saves the command a pane's shell runs, so
+    the sidebar runs under one. `; exit` keeps `sh` from exec'ing it."""
+    return ("sh", "-c", f"{shlex.join([*picker.command(), 'sidebar'])}; exit")
+
+
+def open_(pane: str, layout: str, focus: bool, also: Sequence[Sequence[str]] = ()) -> str:
+    """Opens a sidebar down the left edge of `pane`'s window, tagged, with the window's `layout`
+    from before it, and runs `also` after. Its pane, or "" when tmux can't split the window."""
+    split = (
+        *("split-window", "-hbf" if focus else "-hbdf", "-l", str(COLUMNS)),
+        *("-P", "-F", "#{pane_id}", "-t", pane, "-c", str(Path.home())),
     )
+    opened = (run.output("tmux", *split, *launch()) or "").strip()
+    if opened:
+        # `-o`: fzf may already have recorded its port.
+        run.tmux(
+            ("set-option", "-p", "-t", opened, LAYOUT, layout),
+            ("set-option", "-p", "-o", "-q", "-t", opened, tmux.SIDEBAR, STARTING),
+            *also,
+        )
+    return opened
+
+
+def close(panes: Sequence[tuple[str, str, str]], before: Sequence[Sequence[str]] = ()) -> bool:
+    """Closes the sidebars among one window's `panes`, each a pane, its tag and its saved layout,
+    after running `before`, and puts back the widths they took. False when tmux can't."""
+    sidebars = [(pane_id, saved) for pane_id, tag, saved in panes if tag]
+    others = [pane_id for pane_id, tag, _ in panes if not tag]
+    kill = [("kill-pane", "-t", pane_id) for pane_id, _ in sidebars]
+    after = [("display-message", "-p", "-t", others[0], "#{window_layout}")] if others else []
+    now = run.tmux(*before, *kill, *after)
+    if now is None:
+        return False
+    layout = _restored(sidebars[0][1], now) if sidebars else None
+    if layout:
+        run.tmux(("select-layout", "-t", others[0], layout))
+    return True
 
 
 def _restored(saved: str, now: str) -> str | None:

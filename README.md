@@ -235,6 +235,23 @@ bind b run-shell "switchboard sidebar --toggle #{pane_id}"
 
 `run-shell` gives the command no `$TMUX_PANE`, so the binding passes the pane in `#{pane_id}`, which tmux fills in. It prints nothing unless it fails. Pick any key you like.
 
+### Pinned in every window
+
+```tmux
+run-shell -b "switchboard sidebar --pin"
+```
+
+`switchboard sidebar --pin` keeps a sidebar in every window, in every session. It opens one in each window that has none, and every window made after gets one too: a new window, a new session, or a pane broken out into a window of its own.
+
+- **No jump.** A new window's sidebar comes from a tmux hook made of tmux commands alone, so tmux splits the window in the same step that makes it, before anything is drawn. The pane you opened never changes width, and switching between windows shows a sidebar already in place.
+- **The focus stays** on the pane you opened, not on the sidebar.
+- **`prefix b` still hides it,** in that window alone, and the window stays bare until you open the sidebar there again with `prefix b`. That lasts while the window does.
+- **A window left with only its sidebar closes,** as when you exit its last shell or kill its last other pane, as it would have without one.
+- **A window moved or linked** into another session keeps its sidebar, or stays bare.
+- **`switchboard sidebar --unpin`** stops it, and closes every sidebar.
+
+It's kept in the global option `@switchboard-pinned`, and a window you've hidden it in has `@switchboard-sidebar-hidden`. The hooks take slot 70 of `window-linked`, `pane-exited` and `after-kill-pane`, so your own hooks on them stay. `--pin` turns `@switchboard-pinned` on only if it isn't set already, so that a restore can hold it `off`, as below.
+
 ### tmux-resurrect
 
 [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) restores a sidebar as a running sidebar with this line:
@@ -249,6 +266,15 @@ set -g @resurrect-processes '"~switchboard sidebar->switchboard sidebar"'
 - **Other programs** go in the same quoted list, such as `'"~switchboard sidebar->switchboard sidebar" vim'`.
 
 A restored sidebar runs in a shell, so Ctrl-C leaves that shell open where a sidebar from `prefix b` would close its pane. `prefix b` closes either.
+
+With [pinned sidebars](#pinned-in-every-window), a restore must not give each window it makes a new sidebar, since it brings back the saved ones. Two more lines hold pinning off while it restores, and pin again once the restored sidebars have started:
+
+```tmux
+set -g @resurrect-hook-pre-restore-all 'tmux set -g @switchboard-pinned off'
+set -g @resurrect-hook-post-restore-all 'tmux set -g @switchboard-pinned on \; run-shell -b -d 2 "switchboard sidebar --pin"'
+```
+
+A window you'd hidden the sidebar in gets one again after a restore, since tmux-resurrect doesn't keep `@switchboard-sidebar-hidden`.
 
 ## States
 
@@ -469,8 +495,10 @@ The limits:
 | `switchboard refresh` | Rebuild every session's `@attention`, and redraw every open sidebar |
 | `switchboard sidebar` | Show [the sidebar](#the-sidebar) in this pane, until Ctrl-C |
 | `switchboard sidebar --toggle [PANE]` | Close the sidebar in `PANE`'s window, or open one down the window's left edge. By default, this pane. It prints nothing unless it fails |
+| `switchboard sidebar --pin` | Keep a sidebar in every window, new ones included. See [pinned in every window](#pinned-in-every-window) |
+| `switchboard sidebar --unpin` | Stop pinning, and close every sidebar |
 
-Outside tmux, the picker and both sidebar commands exit 1 with a message. Every other command exits 0 and does nothing, and `state` still checks its arguments.
+Outside tmux, the picker and the sidebar commands exit 1 with a message. Every other command exits 0 and does nothing, and `state` still checks its arguments.
 
 ### Used by tmuxkit
 
