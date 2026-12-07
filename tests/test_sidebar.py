@@ -101,7 +101,7 @@ def fixture() -> Model:
     return Model((gadget(), widget()), other)
 
 
-WIDTH = 29  # 32 columns, less fzf's pointer, marker and scrollbar
+WIDTH = 31  # 32 columns, less fzf's scrollbar
 
 
 def edged(text: str, dot: str, width: int = WIDTH) -> str:
@@ -225,8 +225,8 @@ def test_a_long_title_is_cut_short_to_keep_a_folded_repo_s_dot():
     )
     groups = picker.render(found, "", compact=True)
     shut = fields(picker.lines(groups, folded=[0]))[0][3:]
-    assert shut == (f"{SHUT} {long[:23]}… ", FILL)
-    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:23]}…"
+    assert shut == (f"{SHUT} {long[:25]}… ", FILL)
+    assert fields(picker.lines(groups))[0][3] == f"{OPEN} {long[:25]}…"
     assert groups[0]["title"] == long
     assert fields(picker.lines(picker.render(found, "")))[0][3].startswith(f"{OPEN} {long}  ")
 
@@ -297,7 +297,7 @@ def test_the_current_line_is_highlighted_across_and_each_dot_keeps_off_its_edge(
     call = opened(stubs)
     assert "--highlight-line" in call["args"]
     shown = [item[3] for item in fields(items(call["stdin"]))]
-    assert shown[3] == f"│ main{' ' * 21}{FILL} "
+    assert shown[3] == f"│ main{' ' * 23}{FILL} "
     dotted = [text for text in shown if text.rstrip().endswith((FILL, DOT))]
     assert [len(text) for text in dotted] == [WIDTH - 1, WIDTH, WIDTH - 1, WIDTH - 1]
 
@@ -307,9 +307,9 @@ def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(t
     row = worktree("w/long", "feat/" + long, "/w", (1, "lead", "done"))
     groups = picker.render(Model((Repo("/w", long, "main", (row,)),)), "", compact=True)
     (tmp_path / picker.MODEL).write_text(json.dumps(groups))
-    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│ feat/{long[:18]}… {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[1][3] == f"│ feat/{long[:20]}… {FILL}"
     (tmp_path / picker.FOLDED).write_text("[0]")
-    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:23]}… {FILL}"
+    assert fields(items(sidebar.rows(str(tmp_path))))[0][3] == f"{SHUT} {long[:25]}… {FILL}"
 
 
 @pytest.mark.parametrize(("keys", "move"), [("j,down", "down"), ("k,up", "up")])
@@ -389,16 +389,16 @@ def test_a_fold_or_a_resize_fits_the_stack_again(stubs, monkeypatch, sized, tmp_
         gap(20 - 6 - 3),
         GADGET,
     ]
-    narrow = compact(19)
+    narrow = compact(21)
     assert fields(items(sh(resize, FZF_LINES="8", FZF_COLUMNS="22"))) == [
         *narrow[:2],
-        ("", "", "1", edged(f"{SHUT} W tools/widget ", FILL, 19)),
+        ("", "", "1", edged(f"{SHUT} W tools/widget ", FILL, 21)),
         *narrow[6:],
-        ("", "", cards.GAP, "─" * 19),
+        ("", "", cards.GAP, "─" * 21),
         ("gadget", "%3", "", "✓ gadget · claude\n  done"),
     ]
-    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│ main", FILL, 41)
-    assert fields(items(sh(resize, FZF_COLUMNS="14")))[1][3] == f"│ main    {FILL}"
+    assert fields(items(sh(resize, FZF_COLUMNS="44")))[1][3] == edged("│ main", FILL, 43)
+    assert fields(items(sh(resize, FZF_COLUMNS="12")))[1][3] == f"│ main    {FILL}"
 
 
 def test_tab_folds_through_the_hidden_commands_and_reloads_nul_separated_items(tmp_path, sized):

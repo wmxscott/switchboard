@@ -105,7 +105,7 @@ RENDERED = [
 
 
 # As the picker shows them 100 columns wide: the current session's band reaches the preview.
-WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(37)), *RENDERED[5:]]
+WIDE = [*RENDERED[:4], (*RENDERED[4][:3], RENDERED[4][3].ljust(39)), *RENDERED[5:]]
 
 
 def plain(text: str) -> str:
@@ -216,9 +216,9 @@ def test_a_band_too_wide_for_the_list_stays_as_it_is():
     assert fields(shown)[4][3] == f"│ main     {FILL}"
 
 
-@pytest.mark.parametrize(("columns", "width"), [(100, 37), (81, 30), (57, 20), (160, 61)])
+@pytest.mark.parametrize(("columns", "width"), [(100, 39), (81, 32), (57, 22), (160, 63)])
 def test_the_list_s_width_is_what_the_preview_leaves(monkeypatch, columns, width):
-    """fzf gives its preview 60% of the columns, rounded down, and keeps 3 of the rest."""
+    """fzf gives its preview 60% of the columns, rounded down, and keeps 1 of the rest."""
     monkeypatch.setenv("COLUMNS", str(columns))
     assert picker.list_width() == width
 

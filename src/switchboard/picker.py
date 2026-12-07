@@ -47,7 +47,7 @@ SEARCH_HINT = "↑/↓ move · tab fold · ↵ switch · esc back"
 LOOK = ("--layout=reverse", "--height=100%", "--border=none", "--margin=0", "--padding=0")
 SHARE = 60  # the preview's percent of the width
 PREVIEW = f"right,{SHARE}%,border-left,noinfo"
-EDGE = 3  # fzf's pointer and marker columns, and the one it keeps for a scrollbar
+EDGE = 1  # the column fzf keeps for a scrollbar
 
 DOT, DOT_FILL = "\ueabc", "\uf111"  # nf-cod-circle, nf-fa-circle
 OPEN, SHUT = "\uf0d7", "\uf0da"  # nf-fa-caret_down, nf-fa-caret_right
@@ -61,7 +61,7 @@ GROUP = "bold mauve"
 MUTED, CURRENT = "dim overlay0", "bold green"
 BAND, CURSOR = "surface0", "cursor"
 RESET = "\033[0m"
-WIDTH, NARROW = 40, 24
+WIDTH, NARROW = 40, 26
 NARROW_TITLE = NARROW  # a shut header with its dot as wide as a worktree row
 APART = "\t"  # a compact line's dot is a field of its own, which the sidebar places
 FILL = "\x1f"  # a compact line's rule, which the sidebar draws to its edge
@@ -181,6 +181,10 @@ def list_args(
         "--no-info",
         "--prompt=> ",
         f"--color=bg+:{theme.hexed(CURSOR)}",
+        # No pointer or marker columns: the cursor is its band, and the current session's band
+        # spans the row unbroken.
+        "--pointer=",
+        "--marker=",
         "--no-input",
         "--bind",
         keys,
