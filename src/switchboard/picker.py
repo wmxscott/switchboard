@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -213,8 +214,13 @@ def widen(display: str, width: int) -> str:
     """`display`, its band reaching `width` columns if it has one."""
     if not display.startswith(f"\033[{theme.background(BAND)}m"):
         return display
-    space = " " * (width - len(plain(display)))
+    space = " " * (width - columns(plain(display)))
     return f"{display.removesuffix(RESET)}{space}{RESET}"
+
+
+def columns(text: str) -> int:
+    """The terminal columns `text` takes: two for a wide character, such as CJK or most emoji."""
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in text)
 
 
 def dedent(display: str, cut: int) -> str:

@@ -110,7 +110,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **The keys** are the picker's: `j`/`k`, `[`/`]` to switch views, `/` to search, Tab to fold, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g`, `G`, `[` and `]` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
 - **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card, except as [the agent view](#in-the-sidebar) says.
-- **The cursor goes home when you leave.** Once the focus leaves the sidebar's pane, the cursor moves back to the session you're in, so only that session's band shows. Coming back, you start from there. The agent view and a search keep theirs.
+- **The cursor goes home when you leave.** Once the focus leaves the sidebar's pane, the cursor moves back to the session you're in, so only that session's band shows. Coming back, you start from there. It needs `focus-events` on, as in [tmux setup](#tmux-setup). The agent view and a search keep theirs.
 
 Each sidebar's fzf listens on a local port, which it records with a random key in its pane's `@switchboard-sidebar` option. That option is also how `prefix b` finds the window's sidebar. A pane it has just opened holds `starting` until fzf records its port, and keeps the window's layout from before it in `@switchboard-layout`. If you split or close a pane while the sidebar is open, that layout no longer fits, and closing the sidebar leaves the widths as they are.
 
@@ -297,6 +297,7 @@ set-hook -g session-window-changed 'run-shell -b "switchboard refresh"'
 set-hook -g client-light-theme 'run-shell -b "switchboard refresh"'
 set-hook -g client-dark-theme 'run-shell -b "switchboard refresh"'
 run-shell -b "switchboard refresh"
+set -g focus-events on
 set -g status-right "#{E:@attention}"
 set -g status-right-length 80
 ```
@@ -308,6 +309,7 @@ set -g status-right-length 80
 - **`session-window-changed`** refreshes when you switch windows within a session, so a sidebar in [the agent view](#in-the-sidebar) that you arrive at puts its cursor on the top agent. Without it, that waits for the next redraw.
 - **`client-light-theme` and `client-dark-theme`** refresh when your terminal tells tmux it has switched between light and dark mode, so open sidebars [follow it](#the-picker). Not every terminal tells tmux. Without them, or when yours doesn't, a sidebar follows at its next redraw.
 - **`switchboard refresh`** fills the status bar when the config loads. After that, every change refreshes it.
+- **`focus-events`** lets tmux tell a sidebar that the focus has left its pane, so that its cursor [goes home](#the-sidebar). tmux leaves it off by default. The sidebar sets its own `pane-focus-out` hook on its pane, which stands in for any global one there while it's open.
 - **`#{E:@attention}`** shows the segment. switchboard sets `@attention` on each session, as a format with tmux's theme colours, which `E:` expands. To keep an existing `status-right`, add `#{E:@attention}` to it rather than replacing it.
 - **`status-right-length`** defaults to 40, which cuts the list short. The segment needs about 60, plus whatever else is on the right.
 

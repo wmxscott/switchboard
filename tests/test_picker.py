@@ -211,6 +211,12 @@ def test_the_band_fills_the_list_s_width():
     assert fields(shown)[9][3] == "│ zed"
 
 
+def test_the_band_counts_a_wide_character_as_two_columns():
+    found = Model((Repo("/w", "w", "main", (worktree("w/jp", "feat/日本", "/w"),)),))
+    shown = list(picker.lines(picker.render(found, "w/jp", across=20)))
+    assert picker.columns(plain(shown[1].split("\t")[3])) == 20
+
+
 def test_a_band_too_wide_for_the_list_stays_as_it_is():
     shown = list(picker.lines(picker.render(fixture(), "w/main", across=5)))
     assert fields(shown)[4][3] == f"│ main     {FILL}"
