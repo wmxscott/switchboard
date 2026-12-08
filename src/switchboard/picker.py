@@ -591,6 +591,17 @@ def command() -> list[str]:
     return [sys.executable, "-m", "switchboard"]
 
 
+def lasting(*args: str) -> str:
+    """switchboard with `args`, as a shell command for tmux to keep and run later. By then a
+    reinstall may have moved switchboard: it runs the one on PATH, else does nothing, rather than
+    have tmux report `returned 127` each time."""
+    itself = command()
+    return (
+        f"if [ -x {shlex.quote(itself[0])} ]; then {shlex.join([*itself, *args])}; "
+        f"elif command -v switchboard >/dev/null; then {shlex.join(['switchboard', *args])}; fi"
+    )
+
+
 def cached(folder: str) -> tuple[list[Group], set[int]]:
     groups = json.loads(Path(folder, MODEL).read_text(encoding="utf-8"))
     try:

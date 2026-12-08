@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from switchboard import cli, pin, sidebar
+from switchboard import cli, picker, pin, sidebar
 
 SELF = [sys.executable, "-m", "switchboard"]
 PINNED, HIDDEN = "@switchboard-pinned", "@switchboard-sidebar-hidden"
 LIST = "#{window_id}\t#{pane_id}\t#{@switchboard-sidebar}\t#{@switchboard-sidebar-hidden}"
-LAUNCH = ["sh", "-c", f"{shlex.join([*SELF, 'sidebar'])}; exit"]
+LAUNCH = ["sh", "-c", f"{picker.lasting('sidebar')}; exit"]
 
 
 @pytest.fixture
@@ -115,7 +115,7 @@ def test_a_new_windows_hook_splits_it_in_tmux_itself_when_it_wants_a_sidebar():
 def test_a_pane_going_asks_to_tidy_its_window(name, window):
     command = shlex.split(pin.hooks()[name])
     assert command[:2] == ["run-shell", "-b"]
-    assert shlex.split(command[2]) == [*SELF, "__tidy", window]
+    assert command[2] == picker.lasting("__tidy", window)
 
 
 @pytest.mark.parametrize(

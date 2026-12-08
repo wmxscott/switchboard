@@ -105,11 +105,17 @@ def show() -> int:
     # on it.
     current = attention.current_session() or ""
     Path(folder, SHOWN).write_text(json.dumps([(ROW, current)]), encoding="utf-8")
-    blur = shlex.join([*picker.command(), "__blur", pane])
     # A pinned window's hook opens it with no tag, and tmux-resurrect types it into a shell.
     run.tmux(
         ("set-option", "-p", "-o", "-q", "-t", pane, tmux.SIDEBAR, STARTING),
-        ("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"),
+        (
+            "set-hook",
+            "-p",
+            "-t",
+            pane,
+            BLUR,
+            f"run-shell -b {quoted(picker.lasting('__blur', pane))}",
+        ),
         ("set-hook", "-g", KEEPS, keeps()),
     )
     return _start(folder, current, os.urandom(16).hex())
@@ -190,7 +196,7 @@ def quoted(text: str) -> str:
 def launch() -> tuple[str, ...]:
     """The command a sidebar's pane runs. tmux-resurrect saves the command a pane's shell runs, so
     the sidebar runs under one. `; exit` keeps `sh` from exec'ing it."""
-    return ("sh", "-c", f"{shlex.join([*picker.command(), 'sidebar'])}; exit")
+    return ("sh", "-c", f"{picker.lasting('sidebar')}; exit")
 
 
 def open_(pane: str, layout: str, focus: bool, also: Sequence[Sequence[str]] = ()) -> str:

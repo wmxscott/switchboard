@@ -802,6 +802,44 @@ def test_command_is_the_module_otherwise(monkeypatch, tmp_path, name):
     assert picker.command() == [sys.executable, "-m", "switchboard"]
 
 
+def stand_in(folder: Path, said: str) -> Path:
+    script = folder / "switchboard"
+    folder.mkdir(parents=True, exist_ok=True)
+    script.write_text(f'#!/bin/sh\necho {said} "$@"\n')
+    script.chmod(0o755)
+    return script
+
+
+def lasting(monkeypatch, saved: Path, path: str) -> subprocess.CompletedProcess[str]:
+    monkeypatch.setattr(picker, "command", lambda: [str(saved)])
+    return subprocess.run(
+        ["sh", "-c", picker.lasting("__blur", "%5")],
+        capture_output=True,
+        text=True,
+        env={"PATH": path},
+    )
+
+
+def test_a_lasting_command_runs_the_switchboard_it_was_made_by(monkeypatch, tmp_path):
+    saved = stand_in(tmp_path / "old", "saved")
+    stand_in(tmp_path / "new", "found")
+    out = lasting(monkeypatch, saved, f"{tmp_path / 'new'}:/usr/bin:/bin")
+    assert (out.returncode, out.stdout, out.stderr) == (0, "saved __blur %5\n", "")
+
+
+def test_a_lasting_command_runs_the_one_on_path_once_its_own_is_gone(monkeypatch, tmp_path):
+    stand_in(tmp_path / "new", "found")
+    out = lasting(
+        monkeypatch, tmp_path / "old" / "switchboard", f"{tmp_path / 'new'}:/usr/bin:/bin"
+    )
+    assert (out.returncode, out.stdout, out.stderr) == (0, "found __blur %5\n", "")
+
+
+def test_a_lasting_command_does_nothing_once_no_switchboard_is_left(monkeypatch, tmp_path):
+    out = lasting(monkeypatch, tmp_path / "old" / "switchboard", "/usr/bin:/bin")
+    assert (out.returncode, out.stdout, out.stderr) == (0, "", "")
+
+
 SERVER = "/tmp/stub 1"
 
 
