@@ -94,10 +94,12 @@ def hooks() -> dict[str, str]:
         f"split-window -hbdf -l {sidebar.COLUMNS} -c {quoted(str(Path.home()))} "
         f"{quoted(shlex.join(sidebar.launch()))}"
     )
-    tidy = shlex.join([*picker.command(), "__tidy"])
     return {
         OPENS: f"if-shell -F {quoted(WANTED)} {quoted(split)}",
-        **{name: f"run-shell -b {quoted(f'{tidy} {window}')}" for name, window in TIDIES.items()},
+        **{
+            name: f"run-shell -b {quoted(picker.lasting('__tidy', window))}"
+            for name, window in TIDIES.items()
+        },
     }
 
 

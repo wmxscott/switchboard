@@ -815,7 +815,7 @@ def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
     assert hook[:5] == ["set-hook", "-p", "-t", PANE, "pane-focus-out"]
     command = shlex.split(hook[5])
     assert command[:2] == ["run-shell", "-b"]
-    assert shlex.split(command[2]) == [*SELF, "__blur", PANE]
+    assert command[2] == picker.lasting("__blur", PANE)
     assert hook[6:] == [";", "set-hook", "-g", "after-select-layout[70]", sidebar.keeps()]
 
 
@@ -1287,7 +1287,7 @@ LIST = [
     "\t#{@switchboard-pinned}",
     "-t",
 ]
-LAUNCH = ["sh", "-c", f"{shlex.join([*SELF, 'sidebar'])}; exit"]
+LAUNCH = ["sh", "-c", f"{picker.lasting('sidebar')}; exit"]
 SPLIT = ["split-window", "-hbf", "-l", "32", "-P", "-F", "#{pane_id}", "-t"]
 
 
