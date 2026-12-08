@@ -117,10 +117,11 @@ def test_a_layout_that_moves_a_sidebar_has_it_broken_out_and_joined_back_on_the_
         "#{&&:#{pane_at_bottom},#{==:#{pane_width},32}}}},,1},}}"
     )
     found = "#{P:#{?#{@switchboard-sidebar},#{pane_id},}}"
+    first = "#{s/ .*//:#{P:#{?#{@switchboard-sidebar},,#{pane_id} }}}"
     assert shlex.split(command[3]) == [
         "run-shell",
         "-C",
-        f"break-pane -d -s {found} ; select-layout ; join-pane -hbdf -l 32 -s {found}",
+        f"break-pane -d -s {found} ; select-layout ; join-pane -hbdf -l 32 -s {found} -t {first}",
     ]
     assert len(command) == 4
 
