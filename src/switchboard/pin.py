@@ -16,8 +16,10 @@ exits or is killed, closes.
 
 A layout that `select-layout` gives a window also takes in its sidebar. When that moves or resizes
 it, a hook breaks the sidebar out into a window of its own, lays out the rest again, and joins it
-back down the left edge, all in tmux, with its fzf running. tmux has no hook after `next-layout`
-or `previous-layout`, but `select-layout -n` and `-p` do the same and have this one.
+back down the left edge, all in tmux, with its fzf running. It joins before the window's first
+other pane, so that it's first in the window's pane numbers too, as it is when it opens. tmux has
+no hook after `next-layout` or `previous-layout`, but `select-layout -n` and `-p` do the same and
+have this one.
 """
 
 from __future__ import annotations
@@ -34,6 +36,8 @@ OPENS = f"window-linked[{SLOT}]"
 TIDIES = {f"pane-exited[{SLOT}]": "#{hook_window}", f"after-kill-pane[{SLOT}]": "#{window_id}"}
 KEEPS = f"after-select-layout[{SLOT}]"
 SIDEBARS = f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{pane_id}},}}}}"
+# The first pane by number that isn't a sidebar.
+FIRST = f"#{{s/ .*//:#{{P:#{{?#{{{tmux.SIDEBAR}}},,#{{pane_id}} }}}}}}"
 MISPLACED = (
     f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{?#{{&&:#{{pane_at_left}},#{{&&:#{{pane_at_top}},"
     f"#{{&&:#{{pane_at_bottom}},#{{==:#{{pane_width}},{sidebar.COLUMNS}}}}}}}}},,1}},}}}}"
@@ -108,7 +112,7 @@ def hooks() -> dict[str, str]:
     # `run-shell -C` expands the formats in its commands, which a hook's own commands don't.
     rejoin = (
         f"break-pane -d -s {SIDEBARS} ; select-layout ; "
-        f"join-pane -hbdf -l {sidebar.COLUMNS} -s {SIDEBARS}"
+        f"join-pane -hbdf -l {sidebar.COLUMNS} -s {SIDEBARS} -t {FIRST}"
     )
     return {
         OPENS: f"if-shell -F {quoted(WANTED)} {quoted(split)}",
