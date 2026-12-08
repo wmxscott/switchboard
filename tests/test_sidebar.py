@@ -816,6 +816,24 @@ def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
     command = shlex.split(hook[5])
     assert command[:2] == ["run-shell", "-b"]
     assert shlex.split(command[2]) == [*SELF, "__blur", PANE]
+    assert hook[6:] == [";", "set-hook", "-g", "after-select-layout[70]", sidebar.keeps()]
+
+
+def test_a_layout_that_moves_a_sidebar_has_it_broken_out_and_joined_back_on_the_left():
+    command = shlex.split(sidebar.keeps())
+    assert command[:2] == ["if-shell", "-F"]
+    assert command[2] == (
+        "#{P:#{?#{@switchboard-sidebar},#{?#{&&:#{pane_at_left},#{&&:#{pane_at_top},"
+        "#{&&:#{pane_at_bottom},#{==:#{pane_width},32}}}},,1},}}"
+    )
+    found = "#{P:#{?#{@switchboard-sidebar},#{pane_id},}}"
+    first = "#{s/ .*//:#{P:#{?#{@switchboard-sidebar},,#{pane_id} }}}"
+    assert shlex.split(command[3]) == [
+        "run-shell",
+        "-C",
+        f"break-pane -d -s {found} ; select-layout ; join-pane -hbdf -l 32 -s {found} -t {first}",
+    ]
+    assert len(command) == 4
 
 
 def test_blur_asks_the_pane_s_fzf_to_park_its_cursor(stubs, listener):

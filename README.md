@@ -133,6 +133,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card, except as [the agent view](#in-the-sidebar) says.
 - **The sidebars on screen go first.** Those in a window a client is viewing redraw at once, and the rest a moment later, so that they don't hold up the ones you see.
 - **The list is built once.** A change builds the list of sessions and agents once, in the background, without git status, which the sidebar doesn't show, and every sidebar draws from it. A move or a switch of view redraws from the last one. It's cached in `switchboard-<uid>` under `$XDG_RUNTIME_DIR`, else your temporary folder, a file per tmux server, which a later change overwrites.
+- **Layouts leave it alone.** After `select-layout`, as `prefix M-1` to `M-7` and `prefix E` run, the other panes take the layout and the sidebar stays down the left edge, 32 columns wide, and first in the window's pane numbers. tmux has no hook after `next-layout`, so [tmux setup](#tmux-setup) binds `prefix Space` to `select-layout -n`, which picks the same next layout.
 - **The cursor goes home when you leave.** Once the focus leaves the sidebar's pane, the cursor moves back to the session you're in, so only that session's band shows. Coming back, you start from there. It needs `focus-events` on, as in [tmux setup](#tmux-setup). The agent view and a search keep theirs.
 
 Each sidebar's fzf listens on a local port, which it records with a random key in its pane's `@switchboard-sidebar` option. That option is also how `prefix b` finds the window's sidebar. A pane it has just opened holds `starting` until fzf records its port, and keeps the window's layout from before it in `@switchboard-layout`. If you split or close a pane while the sidebar is open, that layout no longer fits, and closing the sidebar leaves the widths as they are.
@@ -248,11 +249,10 @@ run-shell -b "switchboard sidebar --pin"
 - **`prefix b` still hides it,** in that window alone, and the window stays bare until you open the sidebar there again with `prefix b`. That lasts while the window does.
 - **A window left with only its sidebar closes,** as when you exit its last shell or kill its last other pane, as it would have without one.
 - **A window moved or linked** into another session keeps its sidebar, or stays bare.
-- **Layouts leave it alone.** After `select-layout`, as `prefix M-1` to `M-7` and `prefix E` run, a hook lays out the other panes and keeps the sidebar down the left edge, 32 columns wide. tmux has no hook after `next-layout`, so bind `prefix Space` to `select-layout -n`, which does the same: `bind Space select-layout -n`. tmuxkit does.
 - **`switchboard sidebar --unpin`** stops it, and closes every sidebar.
 - **What it costs.** Each sidebar is only its fzf, about 10 MB, and its `sh`: switchboard hands its place to fzf once the first list is drawn. A new one draws from the list the other sidebars last drew, with no git status to read, in under 200 ms.
 
-It's kept in the global option `@switchboard-pinned`, and a window you've hidden it in has `@switchboard-sidebar-hidden`. The hooks take slot 70 of `window-linked`, `pane-exited`, `after-kill-pane` and `after-select-layout`, so your own hooks on them stay. `--pin` turns `@switchboard-pinned` on only if it isn't set already, so that a restore can hold it `off`, as below.
+It's kept in the global option `@switchboard-pinned`, and a window you've hidden it in has `@switchboard-sidebar-hidden`. The hooks take slot 70 of `window-linked`, `pane-exited` and `after-kill-pane`, so your own hooks on them stay. `--pin` turns `@switchboard-pinned` on only if it isn't set already, so that a restore can hold it `off`, as below.
 
 ### tmux-resurrect
 
@@ -341,6 +341,7 @@ Add these lines to your tmux config:
 ```tmux
 bind w display-popup -E -w 90% -h 80% -d "#{pane_current_path}" switchboard
 bind b run-shell "switchboard sidebar --toggle #{pane_id}"
+bind Space select-layout -n
 set-hook -g client-session-changed 'run-shell -b "switchboard seen #{q:session_name}"'
 set-hook -g session-created 'run-shell -b "switchboard refresh"'
 set-hook -g session-closed 'run-shell -b "switchboard refresh"'
@@ -355,6 +356,7 @@ set -g status-right-length 80
 
 - **`prefix w`** opens the picker in a popup. Pick any key you like.
 - **`prefix b`** opens or closes [the sidebar](#the-sidebar).
+- **`prefix Space`** picks the next layout, as tmux's own binding does, but through `select-layout -n`, after which the sidebar's hook [keeps it in place](#the-sidebar). Each sidebar sets that hook, in slot 70 of `after-select-layout`, as it starts.
 - **`client-session-changed`** runs `switchboard seen` for the session you've switched to, which marks its done agents seen. `#{q:…}` quotes the name for the shell, so names with spaces, quotes or `$` are safe.
 - **`session-created` and `session-closed`** refresh when a session comes or goes, so open sidebars add or drop it, and no status bar keeps naming a closed session. Without them, that waits for the next state change.
 - **`session-window-changed`** refreshes when you switch windows within a session, so a sidebar in [the agent view](#in-the-sidebar) that you arrive at puts its cursor on the top agent. Without it, that waits for the next redraw.
