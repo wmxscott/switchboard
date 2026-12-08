@@ -52,6 +52,7 @@ def test_pin_opens_a_sidebar_in_each_window_without_one_and_takes_no_focus(serve
     assert hooks[:4] == ["set-hook", "-g", "window-linked[70]", pin.hooks()["window-linked[70]"]]
     assert [arg for arg in hooks if arg.endswith("[70]")] == [
         "window-linked[70]",
+        "after-select-layout[70]",
         "pane-exited[70]",
         "after-kill-pane[70]",
     ]
@@ -106,6 +107,22 @@ def test_a_new_windows_hook_splits_it_in_tmux_itself_when_it_wants_a_sidebar():
     assert split[:6] == ["split-window", "-hbdf", "-l", "32", "-c", str(Path.home())]
     assert shlex.split(split[6]) == LAUNCH
     assert len(command) == 4 and len(split) == 7
+
+
+def test_a_layout_that_moves_a_sidebar_has_it_broken_out_and_joined_back_on_the_left():
+    command = shlex.split(pin.hooks()["after-select-layout[70]"])
+    assert command[:2] == ["if-shell", "-F"]
+    assert command[2] == (
+        "#{P:#{?#{@switchboard-sidebar},#{?#{&&:#{pane_at_left},#{&&:#{pane_at_top},"
+        "#{&&:#{pane_at_bottom},#{==:#{pane_width},32}}}},,1},}}"
+    )
+    found = "#{P:#{?#{@switchboard-sidebar},#{pane_id},}}"
+    assert shlex.split(command[3]) == [
+        "run-shell",
+        "-C",
+        f"break-pane -d -s {found} ; select-layout ; join-pane -hbdf -l 32 -s {found}",
+    ]
+    assert len(command) == 4
 
 
 @pytest.mark.parametrize(
