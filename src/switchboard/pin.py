@@ -13,13 +13,6 @@ in a hook's `-t`, but runs the hook in the linked window.
 A window that `prefix b` has closed the sidebar of has `@switchboard-sidebar-hidden`, and neither
 the hook nor `--pin` opens one there. A window left with only sidebars, as when its last other pane
 exits or is killed, closes.
-
-A layout that `select-layout` gives a window also takes in its sidebar. When that moves or resizes
-it, a hook breaks the sidebar out into a window of its own, lays out the rest again, and joins it
-back down the left edge, all in tmux, with its fzf running. It joins before the window's first
-other pane, so that it's first in the window's pane numbers too, as it is when it opens. tmux has
-no hook after `next-layout` or `previous-layout`, but `select-layout -n` and `-p` do the same and
-have this one.
 """
 
 from __future__ import annotations
@@ -31,17 +24,10 @@ from pathlib import Path
 from switchboard import picker, run, sidebar, tmux
 
 PINNED, HIDDEN, ON = sidebar.PINNED, sidebar.HIDDEN, sidebar.ON
-SLOT = 70
+quoted = sidebar.quoted
+SLOT = sidebar.SLOT
 OPENS = f"window-linked[{SLOT}]"
 TIDIES = {f"pane-exited[{SLOT}]": "#{hook_window}", f"after-kill-pane[{SLOT}]": "#{window_id}"}
-KEEPS = f"after-select-layout[{SLOT}]"
-SIDEBARS = f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{pane_id}},}}}}"
-# The first pane by number that isn't a sidebar.
-FIRST = f"#{{s/ .*//:#{{P:#{{?#{{{tmux.SIDEBAR}}},,#{{pane_id}} }}}}}}"
-MISPLACED = (
-    f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{?#{{&&:#{{pane_at_left}},#{{&&:#{{pane_at_top}},"
-    f"#{{&&:#{{pane_at_bottom}},#{{==:#{{pane_width}},{sidebar.COLUMNS}}}}}}}}},,1}},}}}}"
-)
 WANTED = (
     f"#{{&&:#{{==:#{{{PINNED}}},{ON}}},"
     f"#{{&&:#{{!:#{{{HIDDEN}}}}},#{{!:#{{P:#{{{tmux.SIDEBAR}}}}}}}}}}}"
@@ -109,23 +95,10 @@ def hooks() -> dict[str, str]:
         f"{quoted(shlex.join(sidebar.launch()))}"
     )
     tidy = shlex.join([*picker.command(), "__tidy"])
-    # `run-shell -C` expands the formats in its commands, which a hook's own commands don't.
-    rejoin = (
-        f"break-pane -d -s {SIDEBARS} ; select-layout ; "
-        f"join-pane -hbdf -l {sidebar.COLUMNS} -s {SIDEBARS} -t {FIRST}"
-    )
     return {
         OPENS: f"if-shell -F {quoted(WANTED)} {quoted(split)}",
-        KEEPS: f"if-shell -F {quoted(MISPLACED)} {quoted(f'run-shell -C {quoted(rejoin)}')}",
         **{name: f"run-shell -b {quoted(f'{tidy} {window}')}" for name, window in TIDIES.items()},
     }
-
-
-def quoted(text: str) -> str:
-    """`text` as one argument to tmux's command parser, which expands `$` and `~` outside single
-    quotes, and in double quotes takes a backslash before `\\`, `"` and `$`."""
-    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
-    return f'"{escaped}"'
 
 
 def _inside() -> None:

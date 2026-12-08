@@ -23,6 +23,13 @@ The sidebar's Python becomes fzf once it has drawn the first list, so that each 
 its fzf while it waits. Ctrl-C, which ends it, first runs `__done`, which drops its pane's tag and
 hook and removes its folder.
 
+A layout that `select-layout` gives a window also takes in its sidebar. Each sidebar, as it starts,
+sets a global hook for that, in switchboard's slot. When a layout moves or resizes a sidebar, the
+hook breaks it out into a window of its own, lays out the rest again, and joins it back down the
+left edge, all in tmux, with its fzf running. It joins before the window's first other pane, so
+that it's first in the window's pane numbers too, as it is when it opens. tmux has no hook after
+`next-layout` or `previous-layout`, but `select-layout -n` and `-p` do the same and have this one.
+
 fzf's cursor band can't hide while its pane has no focus, so a hook on the pane, as the focus
 leaves it, parks the cursor on the current session's row, which wears the same band.
 """
@@ -70,6 +77,16 @@ AGENT, NONE = roster.AGENT, roster.NONE
 LISTED = (HEAD, ROW, picker.RULE)
 EDGE = picker.EDGE
 BLUR = "pane-focus-out"
+# switchboard's slot in tmux's hook arrays.
+SLOT = 70
+KEEPS = f"after-select-layout[{SLOT}]"
+SIDEBARS = f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{pane_id}},}}}}"
+# The first pane by number that isn't a sidebar.
+FIRST = f"#{{s/ .*//:#{{P:#{{?#{{{tmux.SIDEBAR}}},,#{{pane_id}} }}}}}}"
+MISPLACED = (
+    f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{?#{{&&:#{{pane_at_left}},#{{&&:#{{pane_at_top}},"
+    f"#{{&&:#{{pane_at_bottom}},#{{==:#{{pane_width}},{COLUMNS}}}}}}}}},,1}},}}}}"
+)
 
 
 def show() -> int:
@@ -93,6 +110,7 @@ def show() -> int:
     run.tmux(
         ("set-option", "-p", "-o", "-q", "-t", pane, tmux.SIDEBAR, STARTING),
         ("set-hook", "-p", "-t", pane, BLUR, f"run-shell -b {shlex.quote(blur)}"),
+        ("set-hook", "-g", KEEPS, keeps()),
     )
     return _start(folder, current, os.urandom(16).hex())
 
@@ -150,6 +168,23 @@ def toggle(pane: str) -> None:
     clear = [("set-option", "-w", "-u", "-t", pane, HIDDEN)] if pinned else []
     if not open_(pane, panes[0][3] if panes else "", focus=True, also=clear):
         raise picker.PickerError("can't open the sidebar")
+
+
+def keeps() -> str:
+    """The hook's commands that keep each sidebar down the left edge of its window through a
+    layout. `run-shell -C` expands the formats in its commands, which a hook's own don't."""
+    rejoin = (
+        f"break-pane -d -s {SIDEBARS} ; select-layout ; "
+        f"join-pane -hbdf -l {COLUMNS} -s {SIDEBARS} -t {FIRST}"
+    )
+    return f"if-shell -F {quoted(MISPLACED)} {quoted(f'run-shell -C {quoted(rejoin)}')}"
+
+
+def quoted(text: str) -> str:
+    """`text` as one argument to tmux's command parser, which expands `$` and `~` outside single
+    quotes, and in double quotes takes a backslash before `\\`, `"` and `$`."""
+    escaped = text.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$")
+    return f'"{escaped}"'
 
 
 def launch() -> tuple[str, ...]:
