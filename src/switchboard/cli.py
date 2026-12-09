@@ -20,6 +20,7 @@ SIDEBAR_BINDINGS = (
     "__rows0",
     "__view0",
     "__move0",
+    "__settle",
     "__blur",
     "__park",
     "__done",
@@ -186,8 +187,8 @@ def cmd_sidebar(args) -> int:
 def cmd_sidebar_binding(argv: list[str]) -> int:
     """The sidebar's own fzf bindings: `__listen`, `__redraw [shared]`, `__restart`, `__park`,
     `__rows0 <folder>`, `__view0 <folder>`, `__move0 <folder> <step>` and `__switch <session>
-    [pane]`, its pane's hook,
-    `__blur <pane>`, and `refresh`'s `__share`. `__redraw` writes the list before anything can end
+    [pane]`, its pane's hook, `__blur <pane>`, a move's `__settle <own pane> <token>`, and
+    `refresh`'s `__share`. `__redraw` writes the list before anything can end
     its fzf."""
     import os
 
@@ -214,6 +215,9 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
         sys.stdout.write(sidebar.rows(argv[1]))
     elif argv[0] == "__view0":
         print(sidebar.view(argv[1]))
+    elif argv[0] == "__settle":
+        own, token = [*argv[1:], "", ""][:2]
+        sidebar.settled(own, token)
     elif argv[0] == "__move0":
         step = argv[2] if len(argv) > 2 else ""
         if step in ("1", "-1"):

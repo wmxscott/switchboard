@@ -497,8 +497,9 @@ def move(folder: str, step: int) -> str:
 
 def shift(folder: str, item: Sequence[str], step: int) -> list[Group] | None:
     """Moves `item` `step` places among its siblings, saves the order, stores the list again in
-    `folder` and has every other sidebar redraw. None when nothing moves: while searching,
-    positions in fzf's list aren't ours to know, and the agent view keeps its own ranking."""
+    `folder` and has every other sidebar redraw once the moves settle. None when nothing moves:
+    while searching, positions in fzf's list aren't ours to know, and the agent view keeps its own
+    ranking."""
     from switchboard import roster
 
     if not item or os.environ.get("FZF_INPUT_STATE") == "enabled":
@@ -512,14 +513,10 @@ def shift(folder: str, item: Sequence[str], step: int) -> list[Group] | None:
         return None
     order.save(moved)
     groups = store(folder, order.apply(found, moved, where), current, compact, across)
-    _poke_others()
-    return groups
-
-
-def _poke_others() -> None:
     from switchboard import sidebar
 
-    sidebar.nudge(os.environ.get("TMUX_PANE", ""))
+    sidebar.settle(os.environ.get("TMUX_PANE", ""))
+    return groups
 
 
 def _change_header(hint: str) -> str:

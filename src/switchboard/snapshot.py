@@ -1,7 +1,8 @@
 """The model built once for every open sidebar to draw, kept in a file per tmux server.
 
 `switchboard __share` builds it and pokes every sidebar, which reads it instead of building the
-model again. A change to the order or the view pokes them to read the last one. It holds no git
+model again. A change to the order or the view pokes them to read the last one. Each move leaves
+word of itself beside it, so that only the last of a run of quick moves pokes them. It holds no git
 status, which the sidebar doesn't show, and it isn't in the user's own order, which each sidebar
 applies as it reads it, so that a move made since still holds.
 
@@ -86,6 +87,28 @@ def once(work: Callable[[], None]) -> None:
             while again.exists():
                 again.unlink(missing_ok=True)
                 work()
+
+
+def mark() -> str:
+    """Leaves word of a move just now on this tmux server, and gives it; "" when it can't."""
+    where = _named(".moved")
+    if where is None:
+        return ""
+    token = os.urandom(8).hex()
+    try:
+        where.write_text(token, encoding="utf-8")
+    except OSError:
+        return ""
+    return token
+
+
+def marked() -> str:
+    """The word the last move on this tmux server left, or ""."""
+    where = _named(".moved")
+    try:
+        return where.read_text(encoding="utf-8") if where is not None else ""
+    except OSError:
+        return ""
 
 
 def _named(suffix: str) -> Path | None:
