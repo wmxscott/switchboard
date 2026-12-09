@@ -1104,6 +1104,39 @@ def dead_port() -> int:
         return server.getsockname()[1]
 
 
+def test_settle_starts_a_process_of_its_own_and_returns_at_once(stubs, monkeypatch):
+    started = []
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    monkeypatch.setattr(subprocess, "Popen", lambda args, **how: started.append((args, how)))
+    sidebar.settle(PANE)
+    ((args, how),) = started
+    assert args == [*SELF, "__settle", PANE, snapshot.marked()]
+    assert how["start_new_session"] is True
+    assert {how[name] for name in ("stdin", "stdout", "stderr")} == {subprocess.DEVNULL}
+
+
+def test_only_the_last_of_quick_moves_redraws_the_other_sidebars_the_viewed_first(
+    stubs, monkeypatch
+):
+    poked = []
+    monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
+    monkeypatch.setattr(sidebar, "SETTLE", 0)
+    monkeypatch.setattr(sidebar, "poke", lambda endpoints, shared: poked.extend(endpoints))
+    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\t{}\n"
+    listed = line.format("%5", "1 own", 1) + line.format("%7", "3 away", 0)
+    stubs.tmux.answer("list-panes", stdout=listed + line.format("%6", "2 key", 1))
+    first = snapshot.mark()
+    last = snapshot.mark()
+    sidebar.settled(PANE, first)
+    assert poked == []
+    sidebar.settled(PANE, last)
+    assert poked == ["2 key", "3 away"]
+
+
+def test_settle_is_a_sidebar_binding():
+    assert "__settle" in cli.SIDEBAR_BINDINGS
+
+
 def test_poke_posts_a_reload_with_the_api_key(listener):
     sidebar.poke([f"{listener.port} k3y"])
     (request,) = listener.requests(1)

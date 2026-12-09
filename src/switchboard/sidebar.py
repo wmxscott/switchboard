@@ -47,6 +47,7 @@ import os
 import shlex
 import shutil
 import socket
+import subprocess
 import tempfile
 import time
 from collections.abc import Iterable, Sequence
@@ -66,6 +67,7 @@ STARTING = "starting"
 LAYOUT = "@switchboard-layout"
 PINNED, HIDDEN, ON = "@switchboard-pinned", "@switchboard-sidebar-hidden", "on"
 LATER = 0.15
+SETTLE = 0.3
 CARDS = "cards.json"
 INPUT = "input"
 SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
@@ -563,6 +565,30 @@ def nudge(own: str, panes: Iterable[tmux.Pane] | None = None) -> None:
     every sidebar but `own`, those a client views first, to redraw from the model last shared."""
     viewed, rest = wake(tmux.panes() if panes is None else panes, own)
     poke([*viewed, *rest], snapshot.saved())
+
+
+def settle(own: str) -> None:
+    """After a move: once no other move has come for `SETTLE` seconds, has every sidebar but `own`
+    redraw, from a process of its own, so that the move isn't held up and a run of quick moves
+    redraws them once."""
+    token = snapshot.mark()
+    if not token:
+        nudge(own)
+        return
+    subprocess.Popen(
+        [*picker.command(), "__settle", own, token],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
+def settled(own: str, token: str) -> None:
+    """`settle`'s own process: the nudge, unless a move since has left word of its own."""
+    time.sleep(SETTLE)
+    if snapshot.marked() == token:
+        nudge(own)
 
 
 def poke(endpoints: Iterable[str], shared: str = "") -> None:
