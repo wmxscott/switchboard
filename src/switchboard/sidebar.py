@@ -69,6 +69,7 @@ LATER = 0.15
 CARDS = "cards.json"
 INPUT = "input"
 SHOWN, NEXT, MOVES, VIEWERS = "shown.json", "next.json", "moves", "viewers.json"
+MOVED = "moved"
 # Once a list lands, it's the one fzf shows, and the cursor, which fzf left on its row, goes to that
 # row's item in it. A search's rows aren't ours to know.
 LAND = (
@@ -333,6 +334,38 @@ def view(folder: str) -> str:
     """Switches the sidebar's view, and reloads it: the cursor goes as `_aim` sends it."""
     roster.flip(folder)
     return f"reload:{shlex.join([*picker.command(), '__rows0', folder])}"
+
+
+def move(folder: str, step: int) -> str:
+    """Moves the item on the cursor's row of the list fzf shows, and reloads the list it leaves
+    in `folder`, sparing the reload a start of its own: the load binding keeps the cursor on it.
+    Until the last move's list lands, fzf shows the list from before it, so a quick second press
+    moves the same item again, not the one that took its row."""
+    at = _cursor()
+    try:
+        shown = [tuple(key) for key in json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))]
+    except (OSError, ValueError):
+        return ""
+    if not 0 < at <= len(shown):
+        return ""
+    if picker.shift(folder, _item(shown[at - 1], picker.cached(folder)[0]), step) is None:
+        return ""
+    listed = Path(folder, MOVED)
+    listed.write_text(rows(folder), encoding="utf-8")
+    return f"reload:cat {shlex.quote(str(listed))}"
+
+
+def _item(key: Key, groups: Sequence[picker.Group]) -> list[str]:
+    """The item a header's or a row's `key` names in `groups`, else none."""
+    for group in groups:
+        if key == (HEAD, group["title"]):
+            return group.get("item", [])
+        if key[0] != ROW:
+            continue
+        for row, item in zip(group["rows"], group.get("items", ()), strict=False):
+            if row.partition("\t")[0] == key[1]:
+                return item
+    return []
 
 
 def rows(folder: str) -> str:

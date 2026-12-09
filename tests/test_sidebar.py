@@ -1622,15 +1622,37 @@ def test_shift_j_moves_the_highlighted_repo_and_reloads_from_the_cache(
     monkeypatch.setenv("TMUX_PANE", PANE)
     stubs.tmux.answer("display-message", stdout="w/main\n")
     before = fields(items(sidebar.redraw(str(tmp_path))))
+    land(str(tmp_path), 1)
     heads = [item[3] for item in before if item[0] == "" and item[2].isdecimal()]
     move = bindings(sidebar.fzf_args(str(tmp_path)))["J"].removeprefix("transform:")
     assert shlex.split(move) == [*SELF, "__move0", str(tmp_path), "1"]
     actions = sh(move, FZF_POS="1", FZF_INPUT_STATE="hidden").strip()
-    assert shlex.split(actions.removeprefix("reload:")) == [*SELF, "__rows0", str(tmp_path)]
+    assert shlex.split(actions.removeprefix("reload:")) == ["cat", str(tmp_path / sidebar.MOVED)]
     after = fields(items(sh(actions.removeprefix("reload:"))))
     moved = [item[3] for item in after if item[0] == "" and item[2].isdecimal()]
     assert moved[:2] == heads[1::-1]
     assert sidebar._key("\t".join(after[0]), picker.cached(str(tmp_path))[0])[0] == sidebar.HEAD
+
+
+def test_a_quick_second_j_moves_the_same_repo_again_before_the_first_list_lands(
+    stubs, monkeypatch, sized, tmp_path
+):
+    """fzf still shows the list from before the first move, with the cursor on the repo's old
+    row, so the second J is for that repo too, not for the one that has taken its row."""
+    hammer = Repo("/h/.git", "hammer", "main", (worktree("hammer", "main", "/h"),))
+    three = Model((gadget(), hammer, widget()))
+    monkeypatch.setattr(model, "load", lambda git_status=True: three)
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    folder = str(tmp_path)
+    sidebar.redraw(folder)
+    land(folder, 1)
+    move = bindings(sidebar.fzf_args(folder))["J"].removeprefix("transform:")
+    actions = sh(move, FZF_POS="1", FZF_INPUT_STATE="hidden").strip()
+    sh(actions.removeprefix("reload:"), FZF_POS="1")
+    sh(move, FZF_POS="1", FZF_INPUT_STATE="hidden")
+    repos = [g["title"] for g in picker.cached(folder)[0] if g["item"][0] == "repo"]
+    assert repos == ["hammer", "tools/widget", "gadget"]
 
 
 def test_the_sidebar_s_search_holds_j_and_k_capitals_too():

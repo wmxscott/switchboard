@@ -477,36 +477,43 @@ def store(
     return groups
 
 
-def move(folder: str, step: int, read0: bool = False) -> str:
-    """Moves the item on the cursor's line `step` places among its siblings, saves the order, and
-    gives the fzf actions that reload the lines with the cursor on it. The sidebar's own load
-    binding keeps its cursor on the item. Every other sidebar redraws. While searching, positions
-    in fzf's list aren't ours to know, so it does nothing, as it does in the agent view, which
-    keeps its own ranking."""
-    from switchboard import roster
-
-    if os.environ.get("FZF_INPUT_STATE") == "enabled" or roster.drawn(folder)[0] == roster.AGENTS:
-        return ""
+def move(folder: str, step: int) -> str:
+    """Moves the item on the cursor's line `step` places among its siblings, as `shift` does, and
+    gives the fzf actions that reload the lines with the cursor on it."""
     at = os.environ.get("FZF_POS", "")
     groups, folded = cached(folder)
     shown = [item for _, item in _walk(groups, folded)]
-    if not (at.isdecimal() and 0 < int(at) <= len(shown) and shown[int(at) - 1]):
+    if not (at.isdecimal() and 0 < int(at) <= len(shown)):
         return ""
     item = shown[int(at) - 1]
+    groups = shift(folder, item, step)
+    if groups is None:
+        return ""
+    _, folded = cached(folder)
+    shown = [each for _, each in _walk(groups, folded)]
+    reload = f"reload:{shlex.join([*command(), '__rows', folder])}"
+    return f"pos({shown.index(item) + 1})+{reload}"
+
+
+def shift(folder: str, item: Sequence[str], step: int) -> list[Group] | None:
+    """Moves `item` `step` places among its siblings, saves the order, stores the list again in
+    `folder` and has every other sidebar redraw. None when nothing moves: while searching,
+    positions in fzf's list aren't ours to know, and the agent view keeps its own ranking."""
+    from switchboard import roster
+
+    if not item or os.environ.get("FZF_INPUT_STATE") == "enabled":
+        return None
+    if roster.drawn(folder)[0] == roster.AGENTS:
+        return None
     found, current, compact, across = pickle.loads(Path(folder, SOURCE).read_bytes())
     saved, where = order.load(), order.server()
     moved = order.move(saved, found, tuple(item), step, where)
     if moved is None:
-        return ""
+        return None
     order.save(moved)
     groups = store(folder, order.apply(found, moved, where), current, compact, across)
     _poke_others()
-    reload = f"reload:{shlex.join([*command(), '__rows0' if read0 else '__rows', folder])}"
-    if read0:
-        return reload
-    _, folded = cached(folder)
-    shown = [each for _, each in _walk(groups, folded)]
-    return f"pos({shown.index(item) + 1})+{reload}"
+    return groups
 
 
 def _poke_others() -> None:
