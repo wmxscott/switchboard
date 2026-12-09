@@ -19,6 +19,7 @@ SIDEBAR_BINDINGS = (
     "__switch",
     "__rows0",
     "__view0",
+    "__move0",
     "__blur",
     "__park",
     "__done",
@@ -32,7 +33,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_hook(argv[1:])
     if argv[:1] == ["state"]:
         return cmd_state(argv[1:])
-    if argv[:1] in (["__rows"], ["__fold"], ["__fold0"], ["__view"], ["__move"], ["__move0"]):
+    if argv[:1] in (["__rows"], ["__fold"], ["__fold0"], ["__view"], ["__move"]):
         return cmd_picker_reload(argv)
     if argv[:1] == ["__preview"]:
         return cmd_preview(argv[1:])
@@ -147,18 +148,18 @@ def cmd_pick(args) -> int:
 
 def cmd_picker_reload(argv: list[str]) -> int:
     """The picker's own fzf bindings: `__rows <folder>`, `__fold <folder> <group>`, `__view
-    <folder>` and `__move <folder> <step>`, and the sidebar's `__fold0` and `__move0`, which reload
-    through `__rows0`."""
+    <folder>` and `__move <folder> <step>`, and the sidebar's `__fold0`, which reloads through
+    `__rows0`."""
     from switchboard import picker
 
     if argv[0] == "__rows":
         sys.stdout.write(picker.rows(argv[1]))
     elif argv[0] == "__view":
         print(picker.view(argv[1]))
-    elif argv[0] in ("__move", "__move0"):
+    elif argv[0] == "__move":
         step = argv[2] if len(argv) > 2 else ""
         if step in ("1", "-1"):
-            print(picker.move(argv[1], int(step), argv[0] == "__move0"))
+            print(picker.move(argv[1], int(step)))
     else:
         print(picker.fold(argv[1], argv[2], argv[0] == "__fold0"))
     return 0
@@ -184,7 +185,8 @@ def cmd_sidebar(args) -> int:
 
 def cmd_sidebar_binding(argv: list[str]) -> int:
     """The sidebar's own fzf bindings: `__listen`, `__redraw [shared]`, `__restart`, `__park`,
-    `__rows0 <folder>`, `__view0 <folder>` and `__switch <session> [pane]`, its pane's hook,
+    `__rows0 <folder>`, `__view0 <folder>`, `__move0 <folder> <step>` and `__switch <session>
+    [pane]`, its pane's hook,
     `__blur <pane>`, and `refresh`'s `__share`. `__redraw` writes the list before anything can end
     its fzf."""
     import os
@@ -212,6 +214,10 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
         sys.stdout.write(sidebar.rows(argv[1]))
     elif argv[0] == "__view0":
         print(sidebar.view(argv[1]))
+    elif argv[0] == "__move0":
+        step = argv[2] if len(argv) > 2 else ""
+        if step in ("1", "-1"):
+            print(sidebar.move(argv[1], int(step)))
     else:
         session, pane = [*argv[1:], "", ""][:2]
         sys.stdout.write(sidebar.switch(session, pane))
