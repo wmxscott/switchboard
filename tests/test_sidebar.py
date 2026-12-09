@@ -816,7 +816,10 @@ def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
     command = shlex.split(hook[5])
     assert command[:2] == ["run-shell", "-b"]
     assert command[2] == picker.lasting("__blur", PANE)
-    assert hook[6:] == [";", "set-hook", "-g", "after-select-layout[70]", sidebar.keeps()]
+    assert hook[6:] == [
+        *(";", "set-hook", "-g", "after-select-layout[70]", sidebar.keeps()),
+        *(";", "set-hook", "-g", "window-resized[70]", sidebar.holds()),
+    ]
 
 
 def test_a_layout_that_moves_a_sidebar_has_it_broken_out_and_joined_back_on_the_left():
@@ -833,6 +836,15 @@ def test_a_layout_that_moves_a_sidebar_has_it_broken_out_and_joined_back_on_the_
         "-C",
         f"break-pane -d -s {found} ; select-layout ; join-pane -hbdf -l 32 -s {found} -t {first}",
     ]
+    assert len(command) == 4
+
+
+def test_a_window_that_resizes_gives_its_sidebar_back_its_width():
+    command = shlex.split(sidebar.holds())
+    assert command[:2] == ["if-shell", "-F"]
+    assert command[2] == "#{P:#{?#{&&:#{@switchboard-sidebar},#{!=:#{pane_width},32}},1,}}"
+    found = "#{P:#{?#{@switchboard-sidebar},#{pane_id},}}"
+    assert shlex.split(command[3]) == ["run-shell", "-C", f"resize-pane -t {found} -x 32"]
     assert len(command) == 4
 
 
