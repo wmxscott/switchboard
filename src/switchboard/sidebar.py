@@ -30,6 +30,10 @@ left edge, all in tmux, with its fzf running. It joins before the window's first
 that it's first in the window's pane numbers too, as it is when it opens. tmux has no hook after
 `next-layout` or `previous-layout`, but `select-layout -n` and `-p` do the same and have this one.
 
+A window that grows or shrinks scales its panes, sidebars too. A session made detached is 80 columns
+wide until a client attaches, so its pinned sidebar would grow with it. Each sidebar also sets a
+global hook for a window's resize, which gives its sidebar back its width.
+
 fzf's cursor band can't hide while its pane has no focus, so a hook on the pane, as the focus
 leaves it, parks the cursor on the current session's row, which wears the same band.
 """
@@ -80,6 +84,7 @@ BLUR = "pane-focus-out"
 # switchboard's slot in tmux's hook arrays.
 SLOT = 70
 KEEPS = f"after-select-layout[{SLOT}]"
+HOLDS = f"window-resized[{SLOT}]"
 SIDEBARS = f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{pane_id}},}}}}"
 # The first pane by number that isn't a sidebar.
 FIRST = f"#{{s/ .*//:#{{P:#{{?#{{{tmux.SIDEBAR}}},,#{{pane_id}} }}}}}}"
@@ -87,6 +92,7 @@ MISPLACED = (
     f"#{{P:#{{?#{{{tmux.SIDEBAR}}},#{{?#{{&&:#{{pane_at_left}},#{{&&:#{{pane_at_top}},"
     f"#{{&&:#{{pane_at_bottom}},#{{==:#{{pane_width}},{COLUMNS}}}}}}}}},,1}},}}}}"
 )
+RESIZED = f"#{{P:#{{?#{{&&:#{{{tmux.SIDEBAR}}},#{{!=:#{{pane_width}},{COLUMNS}}}}},1,}}}}"
 
 
 def show() -> int:
@@ -117,6 +123,7 @@ def show() -> int:
             f"run-shell -b {quoted(picker.lasting('__blur', pane))}",
         ),
         ("set-hook", "-g", KEEPS, keeps()),
+        ("set-hook", "-g", HOLDS, holds()),
     )
     return _start(folder, current, os.urandom(16).hex())
 
@@ -184,6 +191,12 @@ def keeps() -> str:
         f"join-pane -hbdf -l {COLUMNS} -s {SIDEBARS} -t {FIRST}"
     )
     return f"if-shell -F {quoted(MISPLACED)} {quoted(f'run-shell -C {quoted(rejoin)}')}"
+
+
+def holds() -> str:
+    """The hook's commands that give each sidebar back its width when its window resizes."""
+    resize = f"resize-pane -t {SIDEBARS} -x {COLUMNS}"
+    return f"if-shell -F {quoted(RESIZED)} {quoted(f'run-shell -C {quoted(resize)}')}"
 
 
 def quoted(text: str) -> str:
