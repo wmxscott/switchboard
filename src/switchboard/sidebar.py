@@ -57,9 +57,8 @@ from switchboard import cards, picker, roster, run, snapshot, theme, tmux
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
-STEP = f"[ {{3}} = {cards.GAP} -o {{3}} = {picker.RULE} ] && echo"
-KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),g:first,G:last,q:ignore"
-HELD = "j,k,J,K,g,G,/,q,[,]"
+SKIP = (cards.GAP, picker.RULE)
+HELD = picker.HELD
 HOST = "127.0.0.1"
 TIMEOUT = 0.2
 COLUMNS = 32
@@ -272,17 +271,23 @@ def _panes(cell: dict) -> Iterable[dict]:
         yield from _panes(child)
 
 
+def keys(folder: str) -> str:
+    return picker.keys(folder, SKIP, "g:first,G:last,q:ignore")
+
+
 def fzf_args(folder: str) -> list[str]:
     """The picker's keys without its hints, and nothing closes it: `q` does nothing, and so does
     Esc outside a search. Enter and a double click switch, through a binding that never accepts.
-    `j` and `k` step over the gap above any cards, `g` and `G` go to either end, and a resize fits
-    the gap again. The current item is highlighted across every column but the scrollbar's."""
+    `j` and `k` step over the gap above any cards, as many rows as a count says, Ctrl-D and
+    Ctrl-U jump to the next row or card whose agent isn't idle, `g` and `G` go to either end, and a
+    resize fits the gap again. The current item is highlighted across every column but the
+    scrollbar's."""
     switch = shlex.join([*picker.command(), "__switch"])
     listen = shlex.join([*picker.command(), "__listen"])
     again = shlex.join([*picker.command(), "__rows0", folder])
     done = shlex.join([*picker.command(), "__done", folder])
     return [
-        *picker.list_args(folder, None, KEYS, ("", ""), "ignore", read0=True, held=HELD),
+        *picker.list_args(folder, None, keys(folder), ("", ""), "ignore", read0=True, held=HELD),
         "--highlight-line",
         f"--listen={HOST}:0",
         "--bind",
@@ -315,6 +320,7 @@ def listen() -> None:
 def switch(session: str, pane: str) -> str:
     """Switches the client viewing the sidebar, which tmux finds from `$TMUX_PANE`, and gives the
     actions that leave any search."""
+    picker.taken(os.environ.get(FOLDER, ""))
     if not session:
         return ""
     picker.switch(session, pane)
@@ -334,8 +340,32 @@ def redraw(folder: str, shared: str = "") -> str:
 
 def view(folder: str) -> str:
     """Switches the sidebar's view, and reloads it: the cursor goes as `_aim` sends it."""
+    picker.taken(folder)
     roster.flip(folder)
     return f"reload:{shlex.join([*picker.command(), '__rows0', folder])}"
+
+
+def jump(folder: str, step: int) -> str:
+    """`ctrl-d` and `ctrl-u`, as the picker's `jump`, on the list fzf shows: a row's pane is the
+    one the tree gives it, and a card's or an agent item's is its agent's."""
+    if os.environ.get("FZF_INPUT_STATE") == "enabled":
+        return "delete-char" if step > 0 else "unix-line-discard"
+    times = picker.taken(folder)
+    try:
+        shown = [tuple(key) for key in json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))]
+    except (OSError, ValueError):
+        return ""
+    groups, folded = picker.cached(folder)
+    tree = dict(line.split("\t")[:2] for line in picker.lines(groups, folded))
+    panes = [_pane(key, tree) for key in shown]
+    _, agents = _saved(folder)
+    return picker.landing(panes, {agent.pane: agent.state for agent in agents}, step, times)
+
+
+def _pane(key: Key, tree: dict[str, str]) -> str:
+    if key[0] == ROW:
+        return tree.get(key[1], "")
+    return key[1] if key[0] in (CARD, AGENT) else ""
 
 
 def move(folder: str, step: int) -> str:
@@ -343,6 +373,7 @@ def move(folder: str, step: int) -> str:
     in `folder`, sparing the reload a start of its own: the load binding keeps the cursor on it.
     Until the last move's list lands, fzf shows the list from before it, so a quick second press
     moves the same item again, not the one that took its row."""
+    picker.taken(folder)
     at = _cursor()
     try:
         shown = [tuple(key) for key in json.loads(Path(folder, SHOWN).read_text(encoding="utf-8"))]

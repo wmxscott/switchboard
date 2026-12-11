@@ -27,10 +27,11 @@ from switchboard.tmux import Pane, Session
 PANE = "%5"
 SCRIPT = os.path.join(os.path.dirname(sys.executable), "switchboard")
 SELF = [sys.executable, "-m", "switchboard"]
+HELD = "j,k,J,K,g,G,/,q,[,],0,1,2,3,4,5,6,7,8,9"
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, OVERLAY = "38;2;202;211;245", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
-BACK = "search()+hide-input+rebind(j,k,J,K,g,G,/,q,[,])"
+BACK = f"search()+hide-input+rebind({HELD})"
 VIEWING = [
     *("display-message", "-p", "-t", PANE, "#{window_id}\t#{@switchboard-view}", ";"),
     *("list-clients", "-F", "#{client_name}\t#{window_id}"),
@@ -280,8 +281,7 @@ def test_keys_and_look(inside):
     assert not [arg for arg in args if arg.startswith("--preview")]
     assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
-    assert args[args.index(sidebar.KEYS) - 1] == "--bind"
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
+    assert keys["/"] == f"show-input+clear-query+unbind({HELD})"
     assert shlex.split(keys["start"].removeprefix("execute-silent:")) == [*SELF, "__listen"]
     enter = shlex.split(keys["enter,double-click"].removeprefix("transform:"))
     assert enter == [*SELF, "__switch", "{1}", "{2}"]
@@ -289,6 +289,7 @@ def test_keys_and_look(inside):
     assert tab[:4] == [*SELF, "__fold0"]
     assert tab[5] == "{3}"
     assert shlex.split(keys["resize"].removeprefix("reload:")) == [*SELF, "__rows0", tab[4]]
+    assert args[args.index(sidebar.keys(tab[4])) - 1] == "--bind"
     assert fields(items(call["stdin"])) == [*COMPACT, gap(30 - 9 - 3), GADGET]
 
 
@@ -330,31 +331,32 @@ def test_the_longest_name_and_title_keep_their_cuts_and_a_space_before_the_dot(t
 @pytest.mark.parametrize(("keys", "move"), [("j,down", "down"), ("k,up", "up")])
 def test_j_and_k_step_over_the_gap(keys, move):
     """fzf's side: the move, then a transform on the item it lands on."""
-    found = {key: (action, step) for key, action, step in STEPS.findall(sidebar.KEYS)}
+    found = {key: (action, step) for key, action, step in STEPS.findall(KEYS)}
     action, step = found[keys]
     assert action == move
     assert sh(step.replace("{3}", shlex.quote(cards.GAP))) == f"{move}\n"
     for group in ("1", ""):
         assert sh(step.replace("{3}", shlex.quote(group))) == ""
-    assert sidebar.KEYS.endswith(",q:ignore")
+    assert KEYS.endswith(",q:ignore")
 
 
+KEYS = sidebar.keys("/f")
 STEPS = re.compile(r"(?:^|,)([a-z][a-z,]*):([a-z]+)\+transform\(([^)]*)\)")
 
 
 def test_g_and_shift_g_jump_to_either_end_and_a_search_types_them():
     """fzf's `first` is the list's first row; `last` is the newest card, or the list's last row
     when there are no cards."""
-    assert {"g:first", "G:last"} <= set(sidebar.KEYS.split(","))
+    assert {"g:first", "G:last"} <= set(KEYS.split(","))
     keys = bindings(sidebar.fzf_args("/f"))
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
+    assert keys["/"] == f"show-input+clear-query+unbind({HELD})"
     assert sh(keys["esc"].removeprefix("transform:"), FZF_INPUT_STATE="enabled") == BACK
 
 
-def test_the_pickers_search_still_holds_only_its_own_keys():
+def test_the_pickers_search_holds_the_sidebars_keys():
     keys = bindings(picker.fzf_args("/f", None))
-    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,J,K,/,q,[,])+")
-    assert picker.back("") == "search()+hide-input+rebind(j,k,J,K,/,q,[,])"
+    assert keys["/"].startswith(f"show-input+clear-query+unbind({HELD})+")
+    assert picker.back("") == f"search()+hide-input+rebind({HELD})"
 
 
 def test_with_no_cards_the_sidebar_is_the_list_alone(inside, monkeypatch):
@@ -1690,5 +1692,46 @@ def test_a_quick_second_j_moves_the_same_repo_again_before_the_first_list_lands(
 
 def test_the_sidebar_s_search_holds_j_and_k_capitals_too():
     keys = bindings(sidebar.fzf_args("/f"))
-    assert keys["/"] == "show-input+clear-query+unbind(j,k,J,K,g,G,/,q,[,])"
+    assert keys["/"] == f"show-input+clear-query+unbind({HELD})"
     assert shlex.split(keys["K"].removeprefix("transform:")) == [*SELF, "__move0", "/f", "-1"]
+
+
+@pytest.mark.parametrize(
+    ("at", "step", "typed", "out"),
+    [
+        ("1", 1, "", "pos(2)\n"),
+        ("2", 1, "", "pos(4)\n"),
+        ("5", 1, "", "pos(11)\n"),
+        ("11", -1, "", "pos(5)\n"),
+        ("1", 1, "3", "pos(5)\n"),
+        ("11", 1, "", "\n"),
+    ],
+)
+def test_ctrl_d_and_ctrl_u_jump_to_rows_and_cards_whose_agent_isnt_idle(
+    stubs, monkeypatch, sized, tmp_path, at, step, typed, out
+):
+    """fzf's side: `scratch`'s idle agent, the gap and the headers are passed over."""
+    monkeypatch.setattr(model, "load", fixture)
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    folder = str(tmp_path)
+    sidebar.redraw(folder)
+    land(folder, 1)
+    if typed:
+        (tmp_path / picker.COUNT).write_text(typed)
+    keys = bindings(sidebar.fzf_args(folder))
+    jump = keys["ctrl-d" if step > 0 else "ctrl-u"].removeprefix("transform:")
+    assert shlex.split(jump)[-3:] == ["__jump0", folder, str(step)]
+    assert sh(jump, FZF_POS=at, FZF_INPUT_STATE="hidden") == out
+    assert not (tmp_path / picker.COUNT).exists()
+
+
+def test_enter_drops_a_count(stubs, monkeypatch, sized, tmp_path):
+    monkeypatch.setattr(model, "load", fixture)
+    monkeypatch.setenv("TMUX_PANE", PANE)
+    monkeypatch.setenv(sidebar.FOLDER, str(tmp_path))
+    stubs.tmux.answer("display-message", stdout="w/main\n")
+    sidebar.redraw(str(tmp_path))
+    (tmp_path / picker.COUNT).write_text("3")
+    sidebar.switch("gadget", "%3")
+    assert not (tmp_path / picker.COUNT).exists()

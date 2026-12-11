@@ -49,11 +49,13 @@ The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mo
 
 | Key | Does |
 |---|---|
-| `j` / `k` | Move |
+| `j` / `k` | Move. A count typed first, as in vim, moves that many rows: `3j` moves down three |
+| Ctrl-D / Ctrl-U | Jump down or up to the next worktree or agent that isn't idle. A count jumps that many: `2` Ctrl-D lands on the second |
+| `g` or `gg` / `G` | Jump to the top or the bottom |
 | `[` / `]` | Switch between the tree and [the agent view](#the-agent-view) |
-| `/` | Search. After that, `j`, `k`, `J`, `K`, `q`, `[` and `]` type letters, and the arrow keys move |
+| `/` | Search. After that, `j`, `k`, `J`, `K`, `g`, `G`, `q`, `[`, `]` and digits type, the arrow keys move, and Ctrl-D and Ctrl-U edit the search as usual |
 | Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group. In the agent view, nothing |
-| `J` / `K` | Move the highlighted group, repo, worktree or agent down or up. See [your own order](#your-own-order). In the agent view, nothing |
+| `J` / `K`, or Alt-j / Alt-k | Move the highlighted group, repo, worktree or agent down or up. See [your own order](#your-own-order). In the agent view, nothing |
 | Enter | Switch to the highlighted session, onto the pane of [one of its agents](#where-enter-lands). On an agent row, onto that agent's pane. On a repo header, nothing |
 | `q` / Esc | Close. While searching, Esc clears the search and goes back to `j` and `k` |
 
@@ -128,7 +130,7 @@ Picking a session lands on one of its agents' panes, every time, even when nothi
 - **It shows** the picker's list, compact: repo headers, and worktree rows with their state dot. Agents fold into the dot. There are no counts, no git status and no preview, and long names are cut short with `…`. Any [cards](#cards) go under the list.
 - **A folded repo** shows the dot of its most urgent state after its name, so a fold never hides a session that needs you. An open repo's header has no dot.
 - **Groups** get the picker's dividers, drawn across the pane, and a folded group's divider ends in its most urgent dot. Their repos aren't indented here, to leave the columns for names, so a plain rule ends the last group instead.
-- **The keys** are the picker's: `j`/`k`, `[`/`]` to switch views, `/` to search, Tab to fold, `J`/`K` to [move](#your-own-order) a group, repo or worktree, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g` to the top. While searching, `g`, `G`, `J`, `K`, `[` and `]` type letters, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
+- **The keys** are the picker's: `j`/`k`, with a count, Ctrl-D/Ctrl-U to jump to the next row or card whose agent isn't idle, `[`/`]` to switch views, `/` to search, Tab to fold, `J`/`K` or Alt-j/Alt-k to [move](#your-own-order) a group, repo or worktree, and Enter or a double click to switch. `G` jumps to the newest card, or to the last row when there are none, and `g`, or `gg` as in vim, to the top. While searching, `g`, `G`, `J`, `K`, `[`, `]` and digits type, as `j` and `k` do. Nothing in the sidebar closes it: `q` does nothing, and Esc only leaves a search. Close it with `prefix b` again, or Ctrl-C.
 - **Enter switches** the client viewing the sidebar to the highlighted session, onto its agent's pane as in [the picker](#where-enter-lands). The sidebar stays in its window: it doesn't follow you to the other session, or to another window of its own.
 - **It redraws live.** Every state change, every switch of session, and every `switchboard refresh` asks each open sidebar to reload. So does each session created or closed, and each change between light and dark mode, with the hooks in [tmux setup](#tmux-setup). There's no polling. A redraw never moves the cursor off its row or card, except as [the agent view](#in-the-sidebar) says.
 - **The sidebars on screen go first.** Those in a window a client is viewing redraw at once, and the rest a moment later, so that they don't hold up the ones you see.
@@ -198,7 +200,7 @@ The layout:
 
 The keys:
 
-- **`G`** jumps to the newest card, and **`g`** to the top of the list.
+- **`G`** jumps to the newest card, and **`g`** or **`gg`** to the top of the list.
 - **`j` and `k`** step over the gap, so `j` on the list's last row goes straight to the cards, and `k` comes back.
 - **Enter**, or a double click, on a card lands on its agent's pane, as an agent row does in [the picker](#where-enter-lands). If the pane has closed, it switches to the session.
 - **`/`** searches the cards as well as the list.
