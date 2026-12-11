@@ -15,17 +15,15 @@ from pathlib import Path
 
 import pytest
 
-from switchboard import cli, model, picker, preview
+from switchboard import cli, model, picker, preview, roster
 from switchboard.git import Status, Worktree
 from switchboard.model import Model, Repo, Row
 from switchboard.projects import Group, Label
 from switchboard.tmux import Pane, Session
 
 CLIENT = "/dev/ttys001"
-KEYS = (
-    "j,down:down+transform([ {3} = rule ] && echo down),"
-    "k,up:up+transform([ {3} = rule ] && echo up),q:abort"
-)
+HELD = "j,k,J,K,g,G,/,q,[,],0,1,2,3,4,5,6,7,8,9"
+KEYS = picker.keys("/f")
 DOT, FILL, OPEN, SHUT, HERE = "\ueabc", "\uf111", "\uf0d7", "\uf0da", "\uf192"
 TEXT, SUBTEXT, OVERLAY = "38;2;202;211;245", "38;2;165;173;203", "38;2;128;135;162"
 RED, GREEN, PEACH = "38;2;237;135;150", "38;2;166;218;149", "38;2;245;169;127"
@@ -307,9 +305,10 @@ def test_keys(picking):
     assert "--highlight-line" not in args
     assert [arg for arg in args if arg.startswith("--color")] == ["--color=bg+:#363a4f"]
     keys = bindings(args)
-    assert args[args.index(KEYS) - 1] == "--bind"
+    command = shlex.split(keys["tab"].removeprefix("transform:"))
+    assert args[args.index(picker.keys(command[4])) - 1] == "--bind"
     assert keys["/"] == (
-        f"show-input+clear-query+unbind(j,k,J,K,/,q,[,])+change-header:{header(SEARCH_HINTS)}"
+        f"show-input+clear-query+unbind({HELD})+change-header:{header(SEARCH_HINTS)}"
     )
     assert keys["enter"] == "transform:[ -n {1} ] && echo accept"
     assert keys["load"] == "pos(5)+unbind(load)"
@@ -383,7 +382,7 @@ def test_no_cursor_binding_without_the_current_session(picking):
 @pytest.mark.parametrize(
     ("state", "out"),
     [
-        ("enabled", f"search()+hide-input+rebind(j,k,J,K,/,q,[,])+change-header:{header(HINTS)}"),
+        ("enabled", f"search()+hide-input+rebind({HELD})+change-header:{header(HINTS)}"),
         ("hidden", "abort\n"),
     ],
 )
@@ -396,8 +395,8 @@ def test_esc_leaves_a_search_else_closes(monkeypatch, state, out):
 def test_empty_hints_leave_no_header_rows():
     args = picker.list_args("/f", None, KEYS, ("", ""), "abort")
     assert not [arg for arg in args if arg.startswith("--header") or "change-header" in arg]
-    assert bindings(args)["/"] == "show-input+clear-query+unbind(j,k,J,K,/,q,[,])"
-    assert picker.back("") == "search()+hide-input+rebind(j,k,J,K,/,q,[,])"
+    assert bindings(args)["/"] == f"show-input+clear-query+unbind({HELD})"
+    assert picker.back("") == f"search()+hide-input+rebind({HELD})"
 
 
 def test_slash_clears_the_query_once_the_input_shows():
@@ -944,13 +943,19 @@ def test_a_move_has_every_other_sidebar_redraw_once_the_moves_settle(moving, mon
 
 
 def test_the_picker_and_its_search_hold_j_and_k_capitals(picking):
+    """Alt-j and Alt-k move an item too, as vim users often map them to."""
     picking.fzf.reply(code=130)
     cli.main([])
     keys = bindings(picked(picking)["args"])
-    assert keys["/"].startswith("show-input+clear-query+unbind(j,k,J,K,/,q,[,])")
-    for key, step in (("J", "1"), ("K", "-1")):
+    assert keys["/"].startswith(f"show-input+clear-query+unbind({HELD})")
+    for key, step in (("J", "1"), ("K", "-1"), ("alt-j", "1"), ("alt-k", "-1")):
         command = shlex.split(keys[key].removeprefix("transform:"))
         assert command[3:] == ["__move", picking_folder(picked(picking)["args"]), step]
+
+
+def test_g_and_shift_g_jump_to_either_end_of_the_picker():
+    """`gg`, as in vim, is `g` twice."""
+    assert {"g:first", "G:last"} <= set(picker.keys("/f").split(","))
 
 
 def picking_folder(args: list[str]) -> str:
@@ -976,3 +981,116 @@ def test_a_move_keeps_the_current_session_s_band_as_wide(moving, monkeypatch):
     before = band()
     move(moving, monkeypatch, 1, 1)
     assert band() == before
+
+
+def counting(folder: str, typed: str) -> None:
+    """The digits bindings, run as fzf runs them for each of `typed`."""
+    keys = bindings(picker.list_args(folder, None, picker.keys(folder), ("", ""), "abort"))
+    for digit in typed:
+        action = keys["0" if digit == "0" else "1,2,3,4,5,6,7,8,9"]
+        command = action.removeprefix("execute-silent(").removesuffix(")")
+        subprocess.run(["sh", "-c", command], env={**os.environ, "FZF_KEY": digit}, check=False)
+
+
+def test_digits_build_a_count_that_cant_start_with_0(tmp_path):
+    counting(str(tmp_path), "0120")
+    assert (tmp_path / picker.COUNT).read_text() == "120"
+
+
+DOWN = "down+transform([ {3} = rule ] && echo down)"
+
+
+@pytest.mark.parametrize(
+    ("typed", "field", "total", "out"),
+    [
+        ("", "1", "", ""),
+        ("1", "1", "", ""),
+        ("1", "rule", "", "down"),
+        ("3", "1", "", f"{DOWN}+{DOWN}"),
+        ("3", "rule", "", f"down+{DOWN}+{DOWN}"),
+        ("40", "1", "3", f"{DOWN}+{DOWN}"),
+    ],
+)
+def test_a_count_finishes_j_that_many_steps_on(tmp_path, monkeypatch, typed, field, total, out):
+    """fzf has taken the first step; the rest each step over the rule as one does."""
+    monkeypatch.setenv("FZF_TOTAL_COUNT", total)
+    if typed:
+        (tmp_path / picker.COUNT).write_text(typed)
+    assert picker.counted(str(tmp_path), "down", field, ("rule",)) == out
+    assert not (tmp_path / picker.COUNT).exists()
+
+
+@pytest.mark.parametrize(
+    ("typed", "field", "out"), [("", "'rule'", "down\n"), ("2", "'1'", f"{DOWN}\n")]
+)
+def test_j_after_a_count_asks_switchboard_for_the_rest(tmp_path, typed, field, out):
+    folder = str(tmp_path)
+    if typed:
+        (tmp_path / picker.COUNT).write_text(typed)
+    step = picker.keys(folder).split(",k,")[0].partition("transform(")[2].removesuffix(")")
+    assert sh(step.replace("{3}", field)) == out
+    assert not (tmp_path / picker.COUNT).exists()
+
+
+def test_other_keys_drop_a_count(cache):
+    count = Path(cache, picker.COUNT)
+    for act in (lambda: picker.fold(cache, "1"), lambda: picker.fold(cache, "rule")):
+        count.write_text("3")
+        act()
+        assert not count.exists()
+    count.write_text("3")
+    keys = bindings(picker.list_args(cache, None, picker.keys(cache), ("", ""), "abort"))
+    sh(keys["esc"].removeprefix("transform:"))
+    assert not count.exists()
+
+
+@pytest.fixture
+def busy(cache):
+    agents = roster.saved(roster.entries(fixture(), "w/main"))
+    Path(cache, picker.AGENTS).write_text(json.dumps(agents))
+    return cache
+
+
+@pytest.mark.parametrize(
+    ("at", "step", "typed", "out"),
+    [
+        ("1", 1, "", "pos(2)"),
+        ("3", 1, "", "pos(5)"),
+        ("6", 1, "", "pos(8)"),
+        ("9", 1, "", ""),
+        ("8", -1, "", "pos(6)"),
+        ("4", -1, "", "pos(3)"),
+        ("1", 1, "3", "pos(5)"),
+        ("1", 1, "99", "pos(9)"),
+    ],
+)
+def test_ctrl_d_and_ctrl_u_jump_to_the_next_agent_that_isnt_idle(
+    busy, monkeypatch, at, step, typed, out
+):
+    """A worktree's row counts as its most urgent agent: `w/main`'s idle teammate and `scratch`
+    are passed over."""
+    monkeypatch.setenv("FZF_POS", at)
+    if typed:
+        Path(busy, picker.COUNT).write_text(typed)
+    assert picker.jump(busy, step) == out
+    assert not Path(busy, picker.COUNT).exists()
+
+
+def test_ctrl_d_and_ctrl_u_jump_in_the_agent_view_too(busy, monkeypatch):
+    roster.keep(busy, roster.AGENTS, "w/main")
+    monkeypatch.setenv("FZF_POS", "1")
+    assert picker.jump(busy, 1) == "pos(2)"
+
+
+@pytest.mark.parametrize(("step", "out"), [(1, "delete-char"), (-1, "unix-line-discard")])
+def test_ctrl_d_and_ctrl_u_edit_a_search(busy, monkeypatch, step, out):
+    monkeypatch.setenv("FZF_INPUT_STATE", "enabled")
+    assert picker.jump(busy, step) == out
+
+
+def test_ctrl_d_and_ctrl_u_run_through_the_hidden_command(busy, monkeypatch):
+    keys = bindings(picker.fzf_args(busy, None))
+    command = shlex.split(keys["ctrl-d"].removeprefix("transform:"))
+    assert command == [sys.executable, "-m", "switchboard", "__jump", busy, "1"]
+    monkeypatch.setenv("FZF_POS", "1")
+    assert sh(keys["ctrl-d"].removeprefix("transform:")) == "pos(2)\n"

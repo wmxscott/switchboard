@@ -11,6 +11,7 @@ STATE_USAGE = (
 )
 
 
+PICKER_BINDINGS = ("__rows", "__fold", "__fold0", "__view", "__move", "__count", "__jump")
 SIDEBAR_BINDINGS = (
     "__listen",
     "__redraw",
@@ -20,6 +21,7 @@ SIDEBAR_BINDINGS = (
     "__rows0",
     "__view0",
     "__move0",
+    "__jump0",
     "__settle",
     "__blur",
     "__park",
@@ -34,7 +36,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return cmd_hook(argv[1:])
     if argv[:1] == ["state"]:
         return cmd_state(argv[1:])
-    if argv[:1] in (["__rows"], ["__fold"], ["__fold0"], ["__view"], ["__move"]):
+    if argv[:1] and argv[0] in PICKER_BINDINGS:
         return cmd_picker_reload(argv)
     if argv[:1] == ["__preview"]:
         return cmd_preview(argv[1:])
@@ -149,14 +151,22 @@ def cmd_pick(args) -> int:
 
 def cmd_picker_reload(argv: list[str]) -> int:
     """The picker's own fzf bindings: `__rows <folder>`, `__fold <folder> <group>`, `__view
-    <folder>` and `__move <folder> <step>`, and the sidebar's `__fold0`, which reloads through
-    `__rows0`."""
+    <folder>`, `__move <folder> <step>`, `__jump <folder> <step>` and `__count <folder> <down|up>
+    <group> <skip>...`, which the sidebar shares, and the sidebar's `__fold0`, which reloads
+    through `__rows0`."""
     from switchboard import picker
 
     if argv[0] == "__rows":
         sys.stdout.write(picker.rows(argv[1]))
     elif argv[0] == "__view":
         print(picker.view(argv[1]))
+    elif argv[0] == "__count":
+        if len(argv) > 3 and argv[2] in ("down", "up"):
+            print(picker.counted(argv[1], argv[2], argv[3], argv[4:]))
+    elif argv[0] == "__jump":
+        step = argv[2] if len(argv) > 2 else ""
+        if step in ("1", "-1"):
+            print(picker.jump(argv[1], int(step)))
     elif argv[0] == "__move":
         step = argv[2] if len(argv) > 2 else ""
         if step in ("1", "-1"):
@@ -186,7 +196,8 @@ def cmd_sidebar(args) -> int:
 
 def cmd_sidebar_binding(argv: list[str]) -> int:
     """The sidebar's own fzf bindings: `__listen`, `__redraw [shared]`, `__restart`, `__park`,
-    `__rows0 <folder>`, `__view0 <folder>`, `__move0 <folder> <step>` and `__switch <session>
+    `__rows0 <folder>`, `__view0 <folder>`, `__move0 <folder> <step>`, `__jump0 <folder> <step>`
+    and `__switch <session>
     [pane]`, its pane's hook, `__blur <pane>`, a move's `__settle <own pane> <token>`, and
     `refresh`'s `__share`. `__redraw` writes the list before anything can end
     its fzf."""
@@ -218,6 +229,10 @@ def cmd_sidebar_binding(argv: list[str]) -> int:
     elif argv[0] == "__settle":
         own, token = [*argv[1:], "", ""][:2]
         sidebar.settled(own, token)
+    elif argv[0] == "__jump0":
+        step = argv[2] if len(argv) > 2 else ""
+        if step in ("1", "-1"):
+            print(sidebar.jump(argv[1], int(step)))
     elif argv[0] == "__move0":
         step = argv[2] if len(argv) > 2 else ""
         if step in ("1", "-1"):

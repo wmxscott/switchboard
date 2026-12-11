@@ -41,9 +41,8 @@ if TYPE_CHECKING:
 
 MIN_FZF = (0, 59)
 RULE = "rule"  # the group field of the rule after the last group, which `j` and `k` step over
-STEP = f"[ {{3}} = {RULE} ] && echo"
-KEYS = f"j,down:down+transform({STEP} down),k,up:up+transform({STEP} up),q:abort"
-HELD = "j,k,J,K,/,q,[,]"
+DIGITS = "0,1,2,3,4,5,6,7,8,9"
+HELD = f"j,k,J,K,g,G,/,q,[,],{DIGITS}"
 # fzf drops any change to the query made while its input is hidden, which Esc's transform ends with,
 # so `/` clears the query once the input shows, and Esc only searches for nothing.
 SEARCH_KEYS = "show-input+clear-query+unbind({})"
@@ -76,6 +75,7 @@ INDENT = "  "  # a group's repos in the full list
 STYLES = re.compile(r"\x1b\[[0-9;]*m")
 
 MODEL, FOLDED, AGENTS, SOURCE = "model.json", "folded.json", "agents.json", "source.pickle"
+COUNT = "count"
 
 Group = dict[str, Any]
 
@@ -151,10 +151,65 @@ def pinned() -> tuple[str, str]:
     return client, session
 
 
+def stepping(skip: Sequence[str]) -> str:
+    """A shell test that echoes its last word when the cursor's group is one of `skip`."""
+    return "[ " + " -o ".join(f"{{3}} = {each}" for each in skip) + " ] && echo"
+
+
+def keys(folder: str, skip: Sequence[str] = (RULE,), rest: str = "g:first,G:last,q:abort") -> str:
+    """`j` and `k`, and the arrow keys, step over any line whose group is one of `skip`. Digits
+    typed first, as in vim, are a count that `__count` steps by instead of one."""
+    count = shlex.quote(str(Path(folder, COUNT)))
+
+    def bind(names: str, move: str) -> str:
+        many = f"{shlex.join([*command(), '__count', folder, move])} {{3}} {' '.join(skip)}"
+        again = f"if [ -s {count} ]; then {many}; else {stepping(skip)} {move}; fi"
+        return f"{names}:{move}+transform({again})"
+
+    return ",".join((bind("j,down", "down"), bind("k,up", "up"), rest))
+
+
+def counting(folder: str) -> list[str]:
+    """The bindings that build a count in `folder`, a digit at a time. A count can't start
+    with 0."""
+    count = shlex.quote(str(Path(folder, COUNT)))
+    return [
+        "--bind",
+        f'1,2,3,4,5,6,7,8,9:execute-silent(printf %s "$FZF_KEY" >> {count})',
+        "--bind",
+        f"0:execute-silent([ -s {count} ] && printf 0 >> {count})",
+    ]
+
+
+def taken(folder: str) -> int:
+    """The count typed in `folder`, else 1, which it drops: a key that runs switchboard takes
+    the count, whether or not it uses it."""
+    if not folder:
+        return 1
+    path = Path(folder, COUNT)
+    try:
+        typed = path.read_text(encoding="utf-8")
+        path.unlink()
+    except OSError:
+        return 1
+    return int(typed) if typed.isdecimal() and int(typed) else 1
+
+
+def counted(folder: str, move: str, field: str, skip: Sequence[str]) -> str:
+    """The fzf actions that finish a counted `j` or `k`, whose first step fzf has taken and
+    landed on `field`'s line. A count past the list's end stops there."""
+    times = taken(folder)
+    total = os.environ.get("FZF_TOTAL_COUNT", "")
+    if total.isdecimal():
+        times = min(times, int(total))
+    over = [move] if field in skip else []
+    return "+".join(over + [f"{move}+transform({stepping(skip)} {move})"] * (times - 1))
+
+
 def fzf_args(folder: str, at: int | None) -> list[str]:
     preview = shlex.join([*command(), "__preview"])
     return [
-        *list_args(folder, at, KEYS, (HINT, SEARCH_HINT), "abort"),
+        *list_args(folder, at, keys(folder), (HINT, SEARCH_HINT), "abort"),
         f"--preview={preview} {{1}} {{2}} {shlex.quote(folder)} {{3}}",
         f"--preview-window={PREVIEW}",
         "--bind",
@@ -175,10 +230,13 @@ def list_args(
     again. Out of a search, Esc does `leave`. A search types the `held` keys rather than doing
     theirs."""
     hint, search_hint = hints
+    count = shlex.quote(str(Path(folder, COUNT)))
     fold = shlex.join([*command(), "__fold0" if read0 else "__fold", folder])
     view = shlex.join([*command(), "__view0" if read0 else "__view", folder])
     move = shlex.join([*command(), "__move0" if read0 else "__move", folder])
+    jump = shlex.join([*command(), "__jump0" if read0 else "__jump", folder])
     out = shlex.quote(back(hint, held))
+    esc = f'rm -f {count}; [ "$FZF_INPUT_STATE" = enabled ] && printf %s {out} || echo {leave}'
     args = [
         "--ansi",
         *(["--read0"] if read0 else []),
@@ -190,10 +248,11 @@ def list_args(
         "--no-input",
         "--bind",
         keys,
+        *counting(folder),
         "--bind",
         f"/:{SEARCH_KEYS.format(held)}{_change_header(search_hint)}",
         "--bind",
-        f'esc:transform:[ "$FZF_INPUT_STATE" = enabled ] && printf %s {out} || echo {leave}',
+        f"esc:transform:{esc}",
         "--delimiter=\t",
         "--with-nth=4",
         "--with-shell=sh -c",
@@ -206,6 +265,14 @@ def list_args(
         f"J:transform:{move} 1",
         "--bind",
         f"K:transform:{move} -1",
+        "--bind",
+        f"alt-j:transform:{move} 1",
+        "--bind",
+        f"alt-k:transform:{move} -1",
+        "--bind",
+        f"ctrl-d:transform:{jump} 1",
+        "--bind",
+        f"ctrl-u:transform:{jump} -1",
     ]
     if at:
         args += ["--bind", f"load:pos({at})+unbind(load)"]
@@ -433,6 +500,7 @@ def view(folder: str) -> str:
     agent view's top row, or the tree's current session."""
     from switchboard import roster
 
+    taken(folder)
     shown = roster.flip(folder)
     groups, folded = cached(folder)
     at = cursor(groups, roster.drawn(folder)[1], folded) if shown == roster.TREE else None
@@ -445,6 +513,7 @@ def fold(folder: str, group: str, read0: bool = False) -> str:
     on its header. While searching, positions in fzf's list aren't ours to know. Out of a search,
     fzf still reports the last search's query, though it no longer filters. An item in no group,
     such as a sidebar's card, folds nothing."""
+    taken(folder)
     if not group.isdecimal():
         return ""
     groups, folded = cached(folder)
@@ -480,6 +549,7 @@ def store(
 def move(folder: str, step: int) -> str:
     """Moves the item on the cursor's line `step` places among its siblings, as `shift` does, and
     gives the fzf actions that reload the lines with the cursor on it."""
+    taken(folder)
     at = os.environ.get("FZF_POS", "")
     groups, folded = cached(folder)
     shown = [item for _, item in _walk(groups, folded)]
@@ -517,6 +587,31 @@ def shift(folder: str, item: Sequence[str], step: int) -> list[Group] | None:
 
     sidebar.settle(os.environ.get("TMUX_PANE", ""))
     return groups
+
+
+def jump(folder: str, step: int) -> str:
+    """`ctrl-d`, for `step` 1, or `ctrl-u`, for -1, as `landing` moves, else, while searching, the
+    query's edits fzf gives them."""
+    from switchboard import roster
+
+    if os.environ.get("FZF_INPUT_STATE") == "enabled":
+        return "delete-char" if step > 0 else "unix-line-discard"
+    times = taken(folder)
+    agents = roster.loaded(json.loads(Path(folder, AGENTS).read_text(encoding="utf-8")))
+    panes = [line.split("\t")[1] for line in rows(folder).splitlines()]
+    return landing(panes, {agent.pane: agent.state for agent in agents}, step, times)
+
+
+def landing(panes: Sequence[str], states: Mapping[str, str], step: int, times: int = 1) -> str:
+    """The fzf action that moves the cursor `times` lines on, in `step`'s direction, of those whose
+    pane is an agent that isn't idle, or as far as there are any: `panes` is each line's in the
+    list fzf shows, whose `$FZF_POS` the cursor is on."""
+    at = os.environ.get("FZF_POS", "")
+    if not at.isdecimal():
+        return ""
+    ahead = range(int(at) - 1 + step, len(panes) if step > 0 else -1, step)
+    busy = [n for n in ahead if states.get(panes[n], ps.IDLE) != ps.IDLE]
+    return f"pos({busy[min(times, len(busy)) - 1] + 1})" if busy else ""
 
 
 def _change_header(hint: str) -> str:
