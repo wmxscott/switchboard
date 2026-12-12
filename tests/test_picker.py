@@ -719,6 +719,59 @@ def test_tab_while_searching_reloads_without_moving_the_cursor(cache, monkeypatc
     assert picker.fold(cache, "1").startswith("reload:")
 
 
+def folds_saved() -> list:
+    return json.loads((Path.home() / ".local/state/switchboard/state.json").read_text())["folded"]
+
+
+def test_a_fold_is_saved_by_its_header_s_item_and_every_list_folds_it(cache, tmp_path):
+    picker.fold(cache, "1")
+    picker.fold(cache, "2")
+    assert folds_saved() == [["repo", "", "/w/.bare"], ["other"]]
+    other = tmp_path / "other"
+    other.mkdir()
+    picker.store(str(other), fixture(), "w/main", compact=True)
+    assert picker.cached(str(other))[1] == {1, 2}
+    picker.fold(str(other), "2")
+    assert folds_saved() == [["repo", "", "/w/.bare"]]
+    picker.store(cache, fixture(), "w/main")
+    assert picker.cached(cache)[1] == {1}
+
+
+def test_a_fold_in_one_list_shows_at_once_in_its_next_fold_elsewhere(cache, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    picker.store(str(other), fixture(), "w/main")
+    picker.fold(cache, "0")
+    picker.fold(str(other), "2")
+    assert picker.cached(str(other))[1] == {0, 2}
+
+
+def test_a_saved_fold_follows_its_repo_to_another_place(cache, tmp_path):
+    picker.fold(cache, "0")
+    found = fixture()
+    moved = dataclasses.replace(found, repos=found.repos[::-1])
+    picker.store(cache, moved, "w/main")
+    assert picker.cached(cache)[1] == {1}
+
+
+def test_the_first_saved_fold_keeps_the_folds_the_list_had(cache):
+    (Path(cache) / picker.FOLDED).write_text("[0]")
+    picker.store(cache, fixture(), "w/main")
+    assert picker.cached(cache)[1] == {0}
+    picker.fold(cache, "2")
+    assert folds_saved() == [["repo", "", "/g/.git"], ["other"]]
+
+
+def test_a_fold_has_every_other_sidebar_redraw_once_the_folds_settle(cache, monkeypatch):
+    from switchboard import sidebar
+
+    settled = []
+    monkeypatch.setattr(sidebar, "settle", settled.append)
+    monkeypatch.setenv("TMUX_PANE", "%5")
+    picker.fold(cache, "1")
+    assert settled == ["%5"]
+
+
 def test_tab_after_a_search_ignores_its_query(cache, monkeypatch):
     """Out of a search, fzf still reports the last search's query, though it no longer filters."""
     monkeypatch.setenv("FZF_QUERY", "zed")
@@ -860,7 +913,7 @@ def move(folder: str, monkeypatch, at: int, step: int) -> str:
 
 
 def saved() -> dict:
-    return json.loads((Path.home() / ".local/state/switchboard/order.json").read_text())
+    return json.loads((Path.home() / ".local/state/switchboard/state.json").read_text())
 
 
 def test_render_names_each_header_and_line_as_an_item():
@@ -918,7 +971,7 @@ def test_j_moves_an_agent_within_its_row(moving, monkeypatch):
 @pytest.mark.parametrize(("at", "step"), [(1, -1), (11, 1), (13, -1), (0, 1), (99, 1)])
 def test_a_move_at_an_end_or_off_the_list_does_nothing(moving, monkeypatch, at, step):
     assert move(moving, monkeypatch, at, step) == ""
-    assert not (Path.home() / ".local/state/switchboard/order.json").exists()
+    assert not (Path.home() / ".local/state/switchboard/state.json").exists()
 
 
 def test_a_move_while_searching_does_nothing(moving, monkeypatch):
@@ -968,7 +1021,7 @@ def test_a_move_in_the_agent_view_does_nothing(moving, monkeypatch):
 
     roster.keep(moving, roster.AGENTS, "w/main")
     assert move(moving, monkeypatch, 1, 1) == ""
-    assert not (Path.home() / ".local/state/switchboard/order.json").exists()
+    assert not (Path.home() / ".local/state/switchboard/state.json").exists()
 
 
 def test_a_move_keeps_the_current_session_s_band_as_wide(moving, monkeypatch):

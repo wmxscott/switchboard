@@ -1,5 +1,5 @@
-"""The user's own order of groups, repos, worktree rows and agents, kept in a file of its own. A
-missing or invalid file, or entry, means the default order.
+"""The user's own order of groups, repos, worktree rows and agents, kept in `state`'s file. A
+missing or invalid entry means the default order.
 
 Each list of siblings is saved by its parent: groups by name, a group's repos (`""` for the repos in
 no group) by their git common dir, a repo's rows by worktree root (`other` by session name), and a
@@ -14,44 +14,16 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
-import tempfile
 from collections.abc import Callable, Sequence
-from pathlib import Path
 from typing import Any, TypeVar
 
 from switchboard.model import Model, Repo, Row
+from switchboard.state import VERSION, Saved
 
-VERSION = 1
-RELATIVE_PATH = "switchboard/order.json"
 OTHER = "other"
 
-Saved = dict[str, Any]
 Item = tuple[str, ...]
 T = TypeVar("T")
-
-
-def path() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or "~/.local/state"
-    return Path(base, RELATIVE_PATH).expanduser()
-
-
-def load() -> Saved:
-    try:
-        found = json.loads(path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return found if isinstance(found, dict) else {}
-
-
-def save(saved: Saved) -> None:
-    """Whole or not at all: a picker and a sidebar may move at the same moment."""
-    where = path()
-    where.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=where.parent, prefix=".order-", delete=False
-    ) as out:
-        json.dump(saved, out, indent=1)
-    os.replace(out.name, where)
 
 
 def server() -> str:
