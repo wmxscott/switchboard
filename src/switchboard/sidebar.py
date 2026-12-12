@@ -126,6 +126,8 @@ def show() -> int:
         ),
         ("set-hook", "-g", KEEPS, keeps()),
         ("set-hook", "-g", HOLDS, holds()),
+        # A window can resize before its sidebar gets this far, and the hook finds no sidebar.
+        ("resize-pane", "-t", pane, "-x", str(COLUMNS)),
     )
     return _start(folder, current, os.urandom(16).hex())
 

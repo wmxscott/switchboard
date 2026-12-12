@@ -821,6 +821,7 @@ def test_the_sidebar_hooks_the_focus_leaving_its_pane(inside):
     assert hook[6:] == [
         *(";", "set-hook", "-g", "after-select-layout[70]", sidebar.keeps()),
         *(";", "set-hook", "-g", "window-resized[70]", sidebar.holds()),
+        *(";", "resize-pane", "-t", PANE, "-x", "32"),
     ]
 
 
