@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 import pytest
 
 from switchboard import order
@@ -139,24 +137,6 @@ def test_the_server_comes_from_tmux_s_socket_and_pid(monkeypatch):
     assert order.server() == "/tmp/tmux-501/default 4242"
     monkeypatch.delenv("TMUX")
     assert order.server() == ""
-
-
-def test_the_file_round_trips_under_xdg_state_home(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    order.save({"version": 1, "groups": ["web"]})
-    where = tmp_path / "state" / "switchboard" / "order.json"
-    assert json.loads(where.read_text()) == {"version": 1, "groups": ["web"]}
-    assert order.load() == {"version": 1, "groups": ["web"]}
-
-
-def test_a_missing_or_broken_file_is_no_order(tmp_path, monkeypatch):
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
-    assert order.load() == {}
-    (tmp_path / "switchboard").mkdir()
-    (tmp_path / "switchboard" / "order.json").write_text("{nope")
-    assert order.load() == {}
-    (tmp_path / "switchboard" / "order.json").write_text('["a list"]')
-    assert order.load() == {}
 
 
 def test_a_malformed_entry_is_ignored():

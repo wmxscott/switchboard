@@ -66,9 +66,9 @@ def load(git_status: bool = True) -> Model:
 
 def ordered(found: Model) -> Model:
     """`found` in the user's own order."""
-    from switchboard import order
+    from switchboard import order, state
 
-    return order.apply(found, order.load(), order.server())
+    return order.apply(found, state.load(), order.server())
 
 
 def build(

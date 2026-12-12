@@ -5,7 +5,8 @@ Each fzf line is `session<TAB>pane<TAB>group<TAB>display`, with only the display
 where picking the line lands: an agent row's own, a worktree row's most urgent agent's, or none. A
 repo header has no session. Folding and moving reload the lines from a cache in a temporary folder,
 so they never re-run git. The cache also names the item each line is, in `order`'s terms, which
-`J` and `K` move.
+`J` and `K` move. A fold is saved by its header's item in `state`'s file, so that the picker and
+every sidebar fold the same groups and repos.
 
 The current session's row wears a band, a background painted into its line across the list's
 width in the colour of fzf's cursor, so that no gap shows when the cursor sits on it. fzf's pointer
@@ -31,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from switchboard import order, run, theme
+from switchboard import order, run, state, theme
 from switchboard import panestate as ps
 from switchboard.order import OTHER
 
@@ -76,6 +77,7 @@ STYLES = re.compile(r"\x1b\[[0-9;]*m")
 
 MODEL, FOLDED, AGENTS, SOURCE = "model.json", "folded.json", "agents.json", "source.pickle"
 COUNT = "count"
+FOLDS = "folded"
 
 Group = dict[str, Any]
 
@@ -518,8 +520,14 @@ def fold(folder: str, group: str, read0: bool = False) -> str:
         return ""
     groups, folded = cached(folder)
     index = int(group)
-    folded ^= {index}
+    item = groups[index].get("item", [])
+    mine = [groups[n].get("item", []) for n in sorted(folded) if n < len(groups)]
+    saved = state.update(lambda saved: _toggled(saved, item, mine))
+    folded = _shut(groups, saved) if saved is not None else folded ^ {index}
     Path(folder, FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
+    from switchboard import sidebar
+
+    sidebar.settle(os.environ.get("TMUX_PANE", ""))
     reload = f"reload:{shlex.join([*command(), '__rows0' if read0 else '__rows', folder])}"
     if os.environ.get("FZF_INPUT_STATE") == "enabled" and os.environ.get("FZF_QUERY"):
         return reload
@@ -531,15 +539,20 @@ def fold(folder: str, group: str, read0: bool = False) -> str:
 def store(
     folder: str, found: Model, current: str, compact: bool = False, across: int = 0
 ) -> list[Group]:
-    """Renders `found` into `folder`, as `render` does, keeping the folds folded there folded, and
-    keeps what it drew from for a move to draw again."""
+    """Renders `found` into `folder`, as `render` does, with the saved folds folded, and keeps what
+    it drew from for a move to draw again. Until a fold is first saved, the folds folded in
+    `folder` stay folded."""
     groups = render(found, current, compact, across)
-    try:
-        before, folded = cached(folder)
-    except (OSError, ValueError):
-        before, folded = [], set()
-    shut = {before[index]["title"] for index in folded if index < len(before)}
-    folded = {index for index, group in enumerate(groups) if group["title"] in shut}
+    saved = state.load()
+    if FOLDS in saved:
+        folded = _shut(groups, saved)
+    else:
+        try:
+            before, folded = cached(folder)
+        except (OSError, ValueError):
+            before, folded = [], set()
+        shut = {before[index]["title"] for index in folded if index < len(before)}
+        folded = {index for index, group in enumerate(groups) if group["title"] in shut}
     Path(folder, MODEL).write_text(json.dumps(groups), encoding="utf-8")
     Path(folder, FOLDED).write_text(json.dumps(sorted(folded)), encoding="utf-8")
     Path(folder, SOURCE).write_bytes(pickle.dumps((found, current, compact, across)))
@@ -577,16 +590,40 @@ def shift(folder: str, item: Sequence[str], step: int) -> list[Group] | None:
     if roster.drawn(folder)[0] == roster.AGENTS:
         return None
     found, current, compact, across = pickle.loads(Path(folder, SOURCE).read_bytes())
-    saved, where = order.load(), order.server()
-    moved = order.move(saved, found, tuple(item), step, where)
+    where = order.server()
+    moved = state.update(lambda saved: order.move(saved, found, tuple(item), step, where))
     if moved is None:
         return None
-    order.save(moved)
     groups = store(folder, order.apply(found, moved, where), current, compact, across)
     from switchboard import sidebar
 
     sidebar.settle(os.environ.get("TMUX_PANE", ""))
     return groups
+
+
+def _toggled(saved: state.Saved, item: list[str], mine: list[list[str]]) -> state.Saved | None:
+    """`saved` with `item`'s fold flipped, or None for no item. Until a fold is first saved, the
+    folds start as `mine`, those of the list it's flipped in."""
+    if not item:
+        return None
+    before = _saved_folds(saved) if FOLDS in saved else [each for each in mine if each]
+    after = [each for each in before if each != item]
+    return {**saved, FOLDS: after if len(after) < len(before) else [*after, item]}
+
+
+def _saved_folds(saved: state.Saved) -> list[list[str]]:
+    found = saved.get(FOLDS)
+    if not isinstance(found, list):
+        return []
+    return [
+        each for each in found if isinstance(each, list) and all(isinstance(x, str) for x in each)
+    ]
+
+
+def _shut(groups: Sequence[Group], saved: state.Saved) -> set[int]:
+    """The folds of `groups` whose header's item `saved` has folded."""
+    shut = {tuple(each) for each in _saved_folds(saved)}
+    return {index for index, group in enumerate(groups) if tuple(group.get("item", ())) in shut}
 
 
 def jump(folder: str, step: int) -> str:

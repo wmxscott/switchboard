@@ -54,7 +54,7 @@ The picker's colours are Catppuccin Latte in light mode and Macchiato in dark mo
 | `g` or `gg` / `G` | Jump to the top or the bottom |
 | `[` / `]` | Switch between the tree and [the agent view](#the-agent-view) |
 | `/` | Search. After that, `j`, `k`, `J`, `K`, `g`, `G`, `q`, `[`, `]` and digits type, the arrow keys move, and Ctrl-D and Ctrl-U edit the search as usual |
-| Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group. In the agent view, nothing |
+| Tab | Fold or unfold the highlighted row's repo, or on a group divider, the whole group. The picker and every sidebar share their folds, which last until you unfold them, through restarts too. In the agent view, nothing |
 | `J` / `K`, or Alt-j / Alt-k | Move the highlighted group, repo, worktree or agent down or up. See [your own order](#your-own-order). In the agent view, nothing |
 | Enter | Switch to the highlighted session, onto the pane of [one of its agents](#where-enter-lands). On an agent row, onto that agent's pane. On a repo header, nothing |
 | `q` / Esc | Close. While searching, Esc clears the search and goes back to `j` and `k` |
@@ -99,7 +99,7 @@ The header shows the keys that work at the moment, and changes when you search.
 - **Every open sidebar** redraws in the new order as soon as you move something.
 - **Enter still lands** on the most urgent agent, whichever is at the top. See [where Enter lands](#where-enter-lands).
 
-The order is kept in `~/.local/state/switchboard/order.json`, which follows `$XDG_STATE_HOME`. Delete it to go back to the default order. Agents are saved by their tmux pane, which only lasts as long as the tmux server, so a new server starts them in the default order again.
+The order is kept in `~/.local/state/switchboard/state.json`, which follows `$XDG_STATE_HOME`, with your folds. Delete it to go back to the default order with nothing folded. switchboard 1.18 and earlier kept the order in `order.json` beside it, which is read until the first move or fold saves `state.json`. Agents are saved by their tmux pane, which only lasts as long as the tmux server, so a new server starts them in the default order again.
 
 ### Where Enter lands
 
@@ -558,7 +558,7 @@ cp ~/.config/herdr/plugins/config/herdr-projects/projects.toml ~/.config/switchb
 | `SWITCHBOARD_THEME` | The picker's colours: `light`, `dark` or `auto`. `auto`, the default, follows [theme-monitor](https://github.com/wmxscott/theme-monitor)'s trigger file, `$XDG_DATA_HOME/theme-monitor/theme-change.trigger`, else, inside tmux, the mode your terminal reports to tmux (`#{client_theme}`), else macOS's setting, else light. switchboard never sets it itself, so a value you see is one you set |
 | `SWITCHBOARD_SOUND` | The alert's sound file. Empty turns the sound off. By default, macOS's Glass sound. The hook plays it, so set it where Claude Code will see it, such as your shell profile |
 | `XDG_CONFIG_HOME` | Where the [config file](#project-labels) is looked for, instead of `~/.config` |
-| `XDG_STATE_HOME` | Where [your own order](#your-own-order) is kept, instead of `~/.local/state` |
+| `XDG_STATE_HOME` | Where [your own order](#your-own-order) and your folds are kept, instead of `~/.local/state` |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its team configs, which tell a teammate's pane from its lead's. By default, `~/.claude` |
 
 ## How sessions map to worktrees
