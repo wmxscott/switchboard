@@ -52,8 +52,12 @@ import tempfile
 import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from switchboard import cards, picker, roster, run, snapshot, theme, tmux
+
+if TYPE_CHECKING:
+    from switchboard.model import Model
 
 FOLDER = "SWITCHBOARD_SIDEBAR"
 LAUNCHED = theme.LAUNCHED
@@ -679,11 +683,15 @@ def _post(port: str, key: str, action: str) -> None:
 
 def _draw(folder: str, current: str, shared: str = "") -> None:
     """Renders the compact list into `folder`, keeping the repos folded there folded, with the
-    cards for every session but `current`. The model comes from `shared`, else from tmux."""
+    cards for every session but `current`. The model comes from `shared` when it lists `current`,
+    else from tmux: a new session's sidebar can start before a share has built a model with it in,
+    and its cursor would have no row to land on."""
     from switchboard import model
 
     os.environ[theme.PICKED] = theme.detect()
     found = snapshot.load(shared) if shared else None
+    if found is not None and current and not _lists(found, current):
+        found = None
     found = model.load(git_status=False) if found is None else model.ordered(found)
     picker.store(folder, found, current, compact=True)
     every = [*(row for repo in found.repos for row in repo.rows), *found.other]
@@ -695,6 +703,11 @@ def _draw(folder: str, current: str, shared: str = "") -> None:
     }
     Path(folder, CARDS).write_text(json.dumps(saved), encoding="utf-8")
     _arrive(folder, current)
+
+
+def _lists(found: Model, session: str) -> bool:
+    every = (*(row for repo in found.repos for row in repo.rows), *found.other)
+    return any(row.session.name == session for row in every)
 
 
 def _arrive(folder: str, current: str) -> None:

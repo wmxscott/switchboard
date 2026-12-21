@@ -609,12 +609,21 @@ def test_become_replaces_the_process_reading_the_list(tmp_path):
 
 
 def test_a_new_sidebar_draws_from_the_model_last_shared(inside, monkeypatch):
-    shared = snapshot.save(Model(other=(Row(Session("shared", "", "/s"), None),)))
-    assert shared
+    rows = (Row(Session("w/main", "", "/w"), None), Row(Session("shared", "", "/s"), None))
+    assert snapshot.save(Model(other=rows))
     monkeypatch.setattr(model, "load", lambda git_status=True: pytest.fail("built the model"))
     inside.fzf.reply(code=130)
     cli.main(["sidebar"])
     assert "shared" in opened(inside)["stdin"]
+
+
+def test_a_new_sidebar_builds_the_model_when_the_one_shared_lacks_its_session(inside, tmp_path):
+    """A new session's sidebar can start before a share has built a model with it in."""
+    assert snapshot.save(Model(other=(Row(Session("shared", "", "/s"), None),)))
+    seen = tmp_path / "seen.txt"
+    (tmp_path / "bin" / "fzf").write_text(LANDS.format(python=sys.executable, seen=str(seen)))
+    assert cli.main(["sidebar"]) == 130
+    assert seen.read_text() == "pos(4)\n"
 
 
 def test_without_a_shared_model_the_sidebar_builds_one_without_git_status(inside, monkeypatch):
