@@ -268,6 +268,20 @@ def opened(stubs) -> dict:
     return call
 
 
+def test_the_readmes_resurrect_rules_match_the_sidebar_as_ps_shows_it():
+    """tmux-resurrect saves the full command of the pane's shell's child, which is the sidebar's
+    Python while it draws, then the fzf it becomes, through any wrapper on PATH."""
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    (line,) = re.findall(r"^set -g @resurrect-processes '(.*)'$", readme, re.MULTILINE)
+    rules = [rule.partition("->") for rule in shlex.split(line)]
+    assert {target for _, _, target in rules} == {"switchboard sidebar"}
+    matches = [match.removeprefix("~") for match, _, _ in rules]
+    python = " ".join([*SELF, "sidebar"])
+    fzf = " ".join(["/opt/homebrew/bin/fzf", *sidebar.fzf_args("/f")])
+    for shown in (python, fzf):
+        assert any(match in shown for match in matches), shown
+
+
 def test_keys_and_look(inside):
     stubs = inside
     stubs.fzf.reply(code=130)
@@ -1125,7 +1139,7 @@ def test_only_the_last_of_quick_moves_redraws_the_other_sidebars_the_viewed_firs
     monkeypatch.setenv("TMUX", "/tmp/stub,1,0")
     monkeypatch.setattr(sidebar, "SETTLE", 0)
     monkeypatch.setattr(sidebar, "poke", lambda endpoints, shared: poked.extend(endpoints))
-    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\t{}\n"
+    line = "s\t0\t0\t{}\tfzf" + "\t" * 10 + "{}\t{}\t\n"
     listed = line.format("%5", "1 own", 1) + line.format("%7", "3 away", 0)
     stubs.tmux.answer("list-panes", stdout=listed + line.format("%6", "2 key", 1))
     first = snapshot.mark()
@@ -1160,12 +1174,12 @@ def test_poke_skips_dead_and_broken_endpoints_without_waiting(listener):
 
 
 def pane_line(n: int, endpoint: str, viewed: str = "1", session: str = "w/main") -> str:
-    return f"{session}\t0\t{n}\t%{n}\tfzf{chr(9) * 10}{endpoint}\t{viewed}\n"
+    return f"{session}\t0\t{n}\t%{n}\tfzf{chr(9) * 10}{endpoint}\t{viewed}\t\n"
 
 
 def panes(stubs, *sidebars: str, viewed: str = "1") -> None:
     """A done agent, and a pane for each of `sidebars`, viewed by a client unless `viewed` is 0."""
-    agent = "w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\n"
+    agent = "w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\t\n"
     stubs.tmux.answer("list-sessions", stdout="w/main\t\t/w\t0\t\nother\t\t/o\t0\t\n")
     rows = (pane_line(n, endpoint, viewed) for n, endpoint in enumerate(sidebars))
     stubs.tmux.answer("list-panes", stdout=agent + "".join(rows))
@@ -1225,7 +1239,7 @@ def test_share_builds_once_and_pokes_the_viewed_sidebars_first(stubs, monkeypatc
     panes(stubs, "4000 a", "4100 b")
     stubs.tmux.answer(
         "list-panes",
-        stdout="w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\n"
+        stdout="w/main\t0\t0\t%9\tclaude\tlead\tdone\t\t0\tclaude\t\t\t\t\t\t1\t\n"
         + pane_line(1, "4100 away", "0", "other")
         + pane_line(2, "4000 seen"),
     )

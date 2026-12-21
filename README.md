@@ -261,13 +261,13 @@ It's kept in the global option `@switchboard-pinned`, and a window you've hidden
 [tmux-resurrect](https://github.com/tmux-plugins/tmux-resurrect) restores a sidebar as a running sidebar with this line:
 
 ```tmux
-set -g @resurrect-processes '"~switchboard sidebar->switchboard sidebar"'
+set -g @resurrect-processes '"~switchboard sidebar->switchboard sidebar" "~switchboard __listen->switchboard sidebar"'
 ```
 
-- **What it matches.** tmux-resurrect saves the command that each pane's shell is running. `prefix b` runs the sidebar under `sh` through the installed `switchboard` script, so it saves as `<python> <path>/switchboard sidebar`, as does a restored one. Run as a module, it saves as `<python> -m switchboard sidebar`. `~` matches `switchboard sidebar` anywhere in that command.
+- **What it matches.** tmux-resurrect saves the command that each pane's shell is running. The sidebar runs under `sh`, first as `<path>/switchboard sidebar`, or `<python> -m switchboard sidebar` as a module, which the first rule matches. Once it has drawn, it becomes fzf, whose command holds its start binding, `<path>/switchboard __listen`, which the second rule matches, whatever wrapper runs fzf. `~` matches anywhere in the command.
 - **What it runs.** `->` types plain `switchboard sidebar` into the restored pane's shell, so `switchboard` must be on that shell's `PATH`.
 - **The layout** comes back too, so the pane keeps its width and its place.
-- **Other programs** go in the same quoted list, such as `'"~switchboard sidebar->switchboard sidebar" vim'`.
+- **Other programs** go in the same quoted list, such as `'"~switchboard sidebar->switchboard sidebar" "~switchboard __listen->switchboard sidebar" vim'`.
 
 A restored sidebar runs in a shell, so Ctrl-C leaves that shell open where a sidebar from `prefix b` would close its pane. `prefix b` closes either.
 
@@ -566,11 +566,12 @@ cp ~/.config/herdr/plugins/config/herdr-projects/projects.toml ~/.config/switchb
 switchboard follows [wkt](https://github.com/wmxscott/wkt)'s rule. A session belongs to:
 
 1. The worktree in its `@wkt-worktree` session option. wkt sets it on every session it opens.
-2. Otherwise, the worktree that contains the session's folder (`session_path`). This covers sessions you made yourself, and sessions restored by tmux-resurrect, which drops `@` options.
+2. Otherwise, the worktree that contains the session's folder (`session_path`). This covers sessions you made yourself.
+3. Otherwise, the worktree of the session's first pane that's in one, by window then pane, leaving out sidebars. This covers sessions restored by tmux-resurrect, which drops `@` options and gives each session its first pane's folder: with [pinned sidebars](#pinned-in-every-window), a sidebar's `~`.
 
 Worktrees are grouped by their git common dir, so two repos in folders with the same name never mix, and a `.bare` layout groups like any other. wkt names sessions `<repo>/<branch>`. The picker shows the branch, so the session's name doesn't matter there, but the status bar and the alert use it.
 
-A session in no git repository, such as one in `~`, goes in "other".
+A session none of these find a worktree for, such as one whose panes are all in `~`, goes in "other".
 
 ## Adding an agent
 

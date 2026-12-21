@@ -212,7 +212,8 @@ def quoted(text: str) -> str:
 
 def launch() -> tuple[str, ...]:
     """The command a sidebar's pane runs. tmux-resurrect saves the command a pane's shell runs, so
-    the sidebar runs under one. `; exit` keeps `sh` from exec'ing it."""
+    the sidebar runs under one: `switchboard sidebar`, then the fzf it becomes, which its start
+    binding, `switchboard __listen`, marks. `; exit` keeps `sh` from exec'ing it."""
     return ("sh", "-c", f"{picker.lasting('sidebar')}; exit")
 
 

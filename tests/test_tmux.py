@@ -18,7 +18,7 @@ PANES_FORMAT = (
     "\t#{@switchboard-role}\t#{@switchboard-turn}\t#{@switchboard-pending}\t#{@switchboard-at}"
     "\t#{@switchboard-agent}\t#{@switchboard-reasons}\t#{@switchboard-task}"
     "\t#{@switchboard-card-at}\t#{@switchboard-session-id}\t#{@switchboard-sidebar}"
-    "\t#{?window_active,#{session_attached},0}"
+    "\t#{?window_active,#{session_attached},0}\t#{pane_current_path}"
 )
 ID = "3f1c9e2a-7b4d-4e0a-9c1f-2d8e6b5a4c3d"
 
@@ -41,12 +41,12 @@ def test_panes_is_one_list_panes_query(stubs):
     stubs.tmux.answer(
         "list-panes",
         stdout="a\t0\t0\t%0\tclaude\tlead\tworking\tlead,a1\t1763500000\tclaude"
-        f'\t{{"lead":"run: ls","a1":""}}\t"fix it; now"\t1763499000\t{ID}\t\t1\n'
-        "a\t1\t0\t%1\tzsh\t\t\t\t\t\t\t\t\t\t\t0\n"
-        "b\t2\t0\t%2\tpi\tlead\tidle\t\t\tpi\t\t\t\t\t\t0\n"
-        "b\t2\t1\t%3\tclaude\tteammate\tidle\t\t\t\tgarbage\t{\tsoon\t\t\t0\n"
-        "b\t4\t0\t%4\tfzf\t\t\t\t\t\t\t\t\t\t53122 k3y\t2\n"
-        "b\t5\t0\t%5\tfzf\t\t\t\t\t\t\t\t\t\t53123 k4y\t0\n",
+        f'\t{{"lead":"run: ls","a1":""}}\t"fix it; now"\t1763499000\t{ID}\t\t1\t/w/a\n'
+        "a\t1\t0\t%1\tzsh\t\t\t\t\t\t\t\t\t\t\t0\t\n"
+        "b\t2\t0\t%2\tpi\tlead\tidle\t\t\tpi\t\t\t\t\t\t0\t\n"
+        "b\t2\t1\t%3\tclaude\tteammate\tidle\t\t\t\tgarbage\t{\tsoon\t\t\t0\t\n"
+        "b\t4\t0\t%4\tfzf\t\t\t\t\t\t\t\t\t\t53122 k3y\t2\t\n"
+        "b\t5\t0\t%5\tfzf\t\t\t\t\t\t\t\t\t\t53123 k4y\t0\t\n",
     )
     panes = tmux.panes()
     reasons = (("lead", "run: ls"), ("a1", ""))
@@ -56,6 +56,7 @@ def test_panes_is_one_list_panes_query(stubs):
             *(reasons, "fix it; now", 1763499000),
             session_id=ID,
             viewed=True,
+            path="/w/a",
         ),
         Pane("a", 1, "%1", "zsh"),
         Pane("b", 2, "%2", "pi", "lead", "idle", agent="pi"),
@@ -80,10 +81,10 @@ def test_an_unknown_role_is_not_an_agent():
 
 def test_agents_by_session_keeps_only_agents_in_pane_order():
     panes = tmux.parse_panes(
-        "a\t0\t0\t%0\tzsh\t\t\t\t\t\t\t\t\t\t\t\n"
-        "a\t1\t0\t%3\tclaude\tteammate\tdone\t\t\t\t\t\t\t\t\t\n"
-        "b\t0\t0\t%1\tclaude\tlead\tidle\t\t\t\t\t\t\t\t\t\n"
-        "a\t2\t0\t%2\tclaude\tlead\tworking\t\t\t\t\t\t\t\t\t\n"
+        "a\t0\t0\t%0\tzsh\t\t\t\t\t\t\t\t\t\t\t\t\n"
+        "a\t1\t0\t%3\tclaude\tteammate\tdone\t\t\t\t\t\t\t\t\t\t\n"
+        "b\t0\t0\t%1\tclaude\tlead\tidle\t\t\t\t\t\t\t\t\t\t\n"
+        "a\t2\t0\t%2\tclaude\tlead\tworking\t\t\t\t\t\t\t\t\t\t\n"
     )
     found = tmux.agents_by_session(panes)
     assert {name: [p.id for p in agents] for name, agents in found.items()} == {

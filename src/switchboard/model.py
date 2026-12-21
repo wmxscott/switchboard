@@ -78,9 +78,17 @@ def build(
     git_status: bool = True,
 ) -> Model:
     """Without `git_status`, no row has one."""
+    panes = list(panes)
     agents = tmux.agents_by_session(panes)
     where = {session.name: _where(session) for session in sessions}
     trees = git.each(git.worktree, filter(None, where.values()))
+    lost = {name for name, path in where.items() if not trees.get(path)}
+    if lost:
+        folders = _folders(panes, lost)
+        found = (path for paths in folders.values() for path in paths if path not in trees)
+        trees |= git.each(git.worktree, found)
+        for name, paths in folders.items():
+            where[name] = next((path for path in paths if trees[path]), where[name])
     roots = (tree.root for tree in trees.values() if tree)
     statuses = git.statuses(roots) if git_status else {}
     grouped: dict[str, list[Row]] = defaultdict(list)
@@ -113,6 +121,16 @@ def _rank(repo: Repo) -> tuple:
 def _where(session: Session) -> str:
     path = session.tag or session.path
     return os.path.realpath(path) if os.path.isabs(path) else ""
+
+
+def _folders(panes: Iterable[Pane], sessions: set[str]) -> dict[str, list[str]]:
+    """The folders of each of `sessions`' panes but its sidebars, by window and pane. tmux-resurrect
+    restores a session in its first pane's folder, which is a sidebar's, `~`, where it's pinned."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for pane in sorted(panes, key=lambda pane: (pane.window, pane.index)):
+        if pane.session in sessions and not pane.sidebar and os.path.isabs(pane.path):
+            found[pane.session].append(os.path.realpath(pane.path))
+    return found
 
 
 def _ordered(rows: list[Row], default: str) -> tuple[Row, ...]:

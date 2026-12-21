@@ -27,6 +27,7 @@ PANE_FIELDS = (
     *panestate.OPTIONS,
     SIDEBAR,
     panestate.VIEWED,
+    "pane_current_path",
 )
 
 
@@ -57,6 +58,7 @@ class Pane:
     index: int = 0
     session_id: str = ""
     viewed: bool = False
+    path: str = ""
 
     @property
     def is_agent(self) -> bool:
@@ -86,11 +88,11 @@ def parse_panes(text: str) -> list[Pane]:
     found = []
     for row in _rows(text, len(PANE_FIELDS)):
         name, win, index, pid, cmd, role, turn, keys, at, agent, why, task, card, sid, *more = row
-        sidebar, viewed = more
+        sidebar, viewed, path = more
         pending = panestate.decode_pending(keys)
         reasons = tuple(panestate.decode_reasons(why).items())
         stored = (role, turn, pending, _int(at), agent, reasons, panestate.decode_task(task))
-        rest = (_int(card), sidebar, _int(index), sid, _int(viewed) > 0)
+        rest = (_int(card), sidebar, _int(index), sid, _int(viewed) > 0, path)
         found.append(Pane(name, _int(win), pid, cmd, *stored, *rest))
     return found
 

@@ -21,8 +21,16 @@ def sessions_text(*rows: tuple[str, str, str | Path]) -> str:
 def panes_text(*rows: tuple[str, str, str, str]) -> str:
     """Each row is a session, a role, a turn and the pending keys."""
     return "".join(
-        f"{session}\t0\t0\t%{n}\tclaude\t{role}\t{turn}\t{pending}\t0\t\t\t\t\t\t\t\n"
+        f"{session}\t0\t0\t%{n}\tclaude\t{role}\t{turn}\t{pending}\t0\t\t\t\t\t\t\t\t\n"
         for n, (session, role, turn, pending) in enumerate(rows)
+    )
+
+
+def folders_text(*rows: tuple[str, int, int, str, str | Path]) -> str:
+    """Each row is a session, a window, a pane, the pane's sidebar tag and its folder."""
+    return "".join(
+        f"{session}\t{window}\t{index}\t%{n}\tzsh\t\t\t\t0\t\t\t\t\t\t{tag}\t0\t{path}\n"
+        for n, (session, window, index, tag, path) in enumerate(rows)
     )
 
 
@@ -84,6 +92,34 @@ def test_sessions_resolve_to_worktrees_grouped_by_repo(stubs, repos, tmp_path):
     assert gadget_repo.rows[0].worktree == Worktree(real(gadget), "main", real(gadget / ".git"))
     assert widget_repo.rows[2].worktree.root == real(widget / "feat")
     assert [call[0] for call in stubs.tmux.calls()] == ["list-sessions", "list-panes"]
+
+
+def test_a_session_outside_any_worktree_takes_its_first_pane_in_one_but_a_sidebar(stubs, repos):
+    widget, _ = layout_and_clone(repos)
+    (widget / "feat/src").mkdir()
+    home = Path.home()
+    stubs.tmux.answer(
+        "list-sessions",
+        stdout=sessions_text(
+            ("w/feat", "", home), ("scratch", "", home), ("w/zed", widget / "zed", home)
+        ),
+    )
+    stubs.tmux.answer(
+        "list-panes",
+        stdout=folders_text(
+            ("w/feat", 0, 0, "53122 k3y", widget / "alpha"),
+            ("w/feat", 0, 1, "", home),
+            ("w/feat", 1, 0, "", widget / "alpha"),
+            ("w/feat", 0, 2, "", widget / "feat/src"),
+            ("scratch", 0, 0, "starting", widget / "main"),
+            ("scratch", 0, 1, "", home),
+            ("w/zed", 0, 0, "", widget / "main"),
+        ),
+    )
+    assert shape(model.load()) == [
+        ("widget", [("w/feat", "feat"), ("w/zed", "zed")]),
+        ("other", [("scratch", "")]),
+    ]
 
 
 def test_the_default_branch_comes_first(stubs, repos):

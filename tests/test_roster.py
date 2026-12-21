@@ -166,7 +166,7 @@ def test_a_folder_with_no_view_is_the_tree(tmp_path):
 
 
 def pane_line(pane: str, endpoint: str, viewed: str) -> str:
-    return f"w/main\t0\t0\t{pane}\tfzf" + "\t" * 10 + f"{endpoint}\t{viewed}\n"
+    return f"w/main\t0\t0\t{pane}\tfzf" + "\t" * 10 + f"{endpoint}\t{viewed}\t\n"
 
 
 def test_flip_switches_the_folder_sets_tmux_and_redraws_the_other_sidebars(
